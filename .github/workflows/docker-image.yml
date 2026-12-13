@@ -16,7 +16,18 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # This repository uses SHA-256 commit IDs, which actions/checkout doesn't support yet,
+      # so fetch the code with plain git (2.42+ handles SHA-256).
+      - name: Check out code (SHA-256 repository)
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git --version
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "${GITHUB_REF}"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --oneline
 
       - name: Check syntax
         run: for f in src/*.js scripts/*.js public/*.js; do node --check "$f"; done
