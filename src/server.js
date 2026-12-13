@@ -251,7 +251,7 @@ export function createServer() {
         if (p === '/api/admin/settings' && !post) return send(req, res, 200, getSettings());
         if (p === '/api/admin/settings' && post) { const r = saveSettings(await body()); invalidate(); return send(req, res, 200, r); }
         if (p === '/api/admin/users' && !post) return send(req, res, 200, listUsers());
-        if (p === '/api/admin/users' && post) { const r = saveUser(await body()); invalidate(); return send(req, res, 200, r); }
+        if (p === '/api/admin/users' && post) { const r = saveUser(await body(), user.username); invalidate(); return send(req, res, 200, r); }
         if (del && (m = /^\/api\/admin\/users\/([a-z0-9._-]{2,40})$/.exec(p))) { need(m[1] !== user.username); deleteUser(m[1]); return send(req, res, 200, { ok: true }); }
         if (p === '/api/admin/tv') return send(req, res, 200, { url: `${config.publicUrl}/#/tv?token=${post ? rotateTvToken() : tvToken()}` });
         if (p === '/api/admin/ghl') {

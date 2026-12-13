@@ -331,7 +331,13 @@ async function loadView({ quiet = false } = {}) {
     S.lastUpdate = Date.now();
     if (quiet) scrollTo(0, scroll);
     if (S.drawerId && quiet) openDrawer(S.drawerId, true);
-  } catch (e) { if (e.message !== 'login required') main.innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`; }
+  } catch (e) {
+    if (e.message === 'Not allowed for your role' && !loadView._recheck) {
+      loadView._recheck = true;                       // our role may have changed since the page loaded
+      try { const me = await api('/api/me'); if (me.role !== S.me.role) { S.me = me; shell(); return loadView(); } } finally { setTimeout(() => { loadView._recheck = false; }, 5000); }
+    }
+    if (e.message !== 'login required') main.innerHTML = `<div class="empty">Couldn't load: ${esc(e.message)}</div>`;
+  }
 }
 
 async function viewTeam(main, r, quiet) {

@@ -61,7 +61,7 @@ export function listUsers() {
   return db.prepare('SELECT username, name, role, ext, start_date, active, created_ms FROM users ORDER BY role, name').all();
 }
 const USER_RE = /^[a-z0-9._-]{2,40}$/;
-export function saveUser({ username, name, role, ext, password, start_date, active }) {
+export function saveUser({ username, name, role, ext, password, start_date, active, create }, actor = null) {
   username = String(username || '').trim().toLowerCase();
   if (!USER_RE.test(username) || username === 'tv') throw Object.assign(new Error('Username: 2-40 lowercase letters, numbers, . _ -'), { status: 400 });
   if (!ROLES.includes(role)) throw Object.assign(new Error('Invalid role'), { status: 400 });
@@ -70,6 +70,13 @@ export function saveUser({ username, name, role, ext, password, start_date, acti
   if (!existing && (!password || password.length < 10)) throw Object.assign(new Error('Password must be at least 10 characters'), { status: 400 });
   if (password && password.length < 10) throw Object.assign(new Error('Password must be at least 10 characters'), { status: 400 });
   const startDate = /^\d{4}-\d{2}-\d{2}$/.test(start_date || '') ? start_date : '';
+  const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
+  if (existing && create) throw bad(`A user named "${username}" already exists. Use a different username, or click Edit on that user.`);
+  if (existing && existing.role === 'admin' && (role !== 'admin' || active === false)) {
+    if (actor && actor === username) throw bad('You can\'t remove your own admin access. Ask another admin.');
+    const admins = db.prepare("SELECT COUNT(*) n FROM users WHERE role='admin' AND active=1 AND username<>?").get(username).n;
+    if (!admins) throw bad('This is the only admin. Make someone else an admin first.');
+  }
   if (existing) {
     const bump = password || (active === false && existing.active) ? 1 : 0;
     db.prepare(`UPDATE users SET name=?, role=?, ext=?, start_date=?, active=?, pass_hash=COALESCE(?, pass_hash), session_ver=session_ver+? WHERE username=?`)
@@ -80,7 +87,7 @@ export function saveUser({ username, name, role, ext, password, start_date, acti
   }
   return listUsers().find(u => u.username === username);
 }
-/** First start: create the admin login from ADMIN_USER / ADMIN_PASSWORD (only if no admin exists yet). */
+/** Create the admin login from ADMIN_USER / ADMIN_PASSWORD when no active admin exists (first start, or recovery). */
 export function ensureInitialAdmin() {
   const user = (process.env.ADMIN_USER || 'admin').trim().toLowerCase();
   const pw = process.env.ADMIN_PASSWORD || '';

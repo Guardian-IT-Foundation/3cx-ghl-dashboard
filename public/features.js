@@ -293,7 +293,7 @@ async function viewSettings(main) {
         </tbody></table></div>
         <div class="section-t" id="uform-t">Add a user</div>
         <div class="fgrid" id="uform">
-          <label class="fld"><span>Username</span><input data-u="username" autocomplete="off"></label>
+          <label class="fld"><span>Username</span><input data-u="username" name="new-user-name" autocomplete="off" data-lpignore="true" data-1p-ignore></label>
           <label class="fld"><span>Full name</span><input data-u="name"></label>
           <label class="fld"><span>Role</span><select data-u="role"><option value="agent">Agent (own calls only)</option><option value="manager">Manager (all calls)</option><option value="admin">Admin (plus settings)</option></select></label>
           <label class="fld"><span>3CX extension</span><input data-u="ext"></label>
@@ -335,7 +335,7 @@ async function viewSettings(main) {
   main.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => { fillUser(users.find(u => u.username === b.dataset.edit)); uf('name').focus(); });
   $('#uclear').onclick = () => fillUser(null);
   $('#usave').onclick = (e) => busy(e.target, async () => {
-    const u = { username: uf('username').value.trim().toLowerCase(), name: uf('name').value, role: uf('role').value, ext: uf('ext').value.trim(), start_date: uf('start_date').value, active: uf('active').checked };
+    const u = { username: uf('username').value.trim().toLowerCase(), name: uf('name').value, role: uf('role').value, ext: uf('ext').value.trim(), start_date: uf('start_date').value, active: uf('active').checked, create: !uf('username').readOnly };
     if (uf('password').value) u.password = uf('password').value;
     await post('/api/admin/users', u); toast(`Saved ${u.username}`, 'good'); scheduleRefresh(50);
   });
