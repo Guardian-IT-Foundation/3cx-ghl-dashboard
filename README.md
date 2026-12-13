@@ -160,7 +160,9 @@ The stack includes **Speaches** (open-source Whisper server), so recorded calls 
 - **First run:** the Whisper model (~500 MB) downloads automatically. Watch the app logs for `Transcription model … ready`.
 - **Where transcripts show up:** in the call drawer on the dashboard, and as a "Call transcript" note on the GHL contact.
 - **Faster/more accurate:** run Speaches on a GPU machine (`ghcr.io/speaches-ai/speaches:latest-cuda`) and set `STT_BASE_URL=http://<gpu-host>:8000/v1`. With a GPU you can use `STT_MODEL=Systran/faster-whisper-large-v3`.
-- **AI coaching without Claude:** set `AI_PROVIDER=openai`, `AI_BASE_URL=http://<ollama-host>:11434/v1`, `AI_MODEL=<model>`. Without any AI configured, calls are still transcribed.
+- **AI coaching is free by default:** the stack includes **Ollama** running `qwen3:8b` (downloads automatically, ~5 GB). Needs about 16 GB RAM and 8+ vCPUs for the whole VM; in Proxmox set the VM's CPU type to **host**. On CPU each call takes a few minutes to analyze, one at a time.
+- **Faster later:** run Ollama on a GPU machine and set `AI_BASE_URL=http://<gpu-host>:11434`.
+- **Use Claude instead:** `AI_PROVIDER=anthropic`, `AI_MODEL=claude-sonnet-5-5`, `AI_API_KEY=sk-ant-...`.
 
 ## Voicemail tracking
 

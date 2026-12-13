@@ -82,7 +82,7 @@ export const config = {
   },
 
   ai: {
-    provider: env('AI_PROVIDER', 'anthropic'),            // anthropic | openai (any OpenAI-compatible server: OpenAI, vLLM, Ollama, LM Studio)
+    provider: env('AI_PROVIDER', 'anthropic'),            // anthropic | ollama (free, local) | openai (any OpenAI-compatible server: OpenAI, vLLM, LM Studio)
     apiKey: env('AI_API_KEY', ''),
     baseUrl: env('AI_BASE_URL', '').replace(/\/$/, ''),   // e.g. http://192.168.1.50:11434/v1 for a local model
     model: env('AI_MODEL', 'claude-sonnet-5-5'),          // per-call analysis
@@ -92,6 +92,8 @@ export const config = {
     maxPerDay: int('AI_MAX_CALLS_PER_DAY', 500),          // spending guard
     concurrency: int('AI_CONCURRENCY', 2),
     companyContext: env('AI_COMPANY_CONTEXT', ''),        // what you sell / ideal customer / call goal
+    contextTokens: int('AI_CONTEXT_TOKENS', 16384),      // local models: how much transcript fits (more = more RAM)
+    localTimeoutMin: int('AI_LOCAL_TIMEOUT_MINUTES', 30), // local models on CPU are slow; allow time per call
     stt: {
       enabled: bool('STT_ENABLED', false),                // transcribe recordings when 3CX didn't
       baseUrl: env('STT_BASE_URL', 'https://api.openai.com/v1').replace(/\/$/, ''),

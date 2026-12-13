@@ -11,7 +11,7 @@ import { hasRecording } from './recordings.js';
 import { log, warn, sleep, todayLocal, fmtDur } from './util.js';
 
 const A = config.ai;
-export const aiConfigured = () => Boolean(A.apiKey || (A.provider === 'openai' && A.baseUrl));
+export const aiConfigured = () => Boolean(A.provider === 'ollama' ? A.baseUrl : (A.apiKey || (A.provider === 'openai' && A.baseUrl)));
 export const aiAvailable = () => aiConfigured() || config.demoMode;
 
 export const SKILLS = [
@@ -145,7 +145,48 @@ const REPORT_SCHEMA = obj({
 });
 
 // ---------------------------------------------------------------- LLM call
+// ---- Ollama (free, local): native API so we can set the context size and turn off "thinking" output.
+let ollamaReady = null;
+const ollamaRoot = () => A.baseUrl.replace(/\/v1$/, '');
+function ensureOllamaModel(model) {
+  if (ollamaReady?.model === model) return ollamaReady.p;
+  const p = (async () => {
+    const tags = await fetch(`${ollamaRoot()}/api/tags`, { signal: AbortSignal.timeout(15000) }).then(r => r.json()).catch(() => null);
+    if (!tags) throw new Error(`Local AI server not reachable at ${A.baseUrl}`);
+    const have = (tags.models || []).some(m => m.name === model || m.model === model || m.name === `${model}:latest`);
+    if (have) return;
+    log('ai', `Downloading local AI model ${model} (first time only, several GB, can take 5-20 minutes)…`);
+    const r = await fetch(`${ollamaRoot()}/api/pull`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model, stream: false }), signal: AbortSignal.timeout(3 * 3600000) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d.error) throw new Error(`Model download failed: ${d.error || r.status}`);
+    log('ai', `Local AI model ${model} ready`);
+  })();
+  ollamaReady = { model, p };
+  p.catch(() => { if (ollamaReady?.p === p) ollamaReady = null; });
+  return p;
+}
+export const prepareLocalModel = () => (A.provider === 'ollama' ? ensureOllamaModel(A.model).catch(e => warn('ai', e.message)) : null);
+
+async function ollamaJson({ system, user, schema, model, maxTokens }) {
+  await ensureOllamaModel(model);
+  const post = (think) => fetch(`${ollamaRoot()}/api/chat`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model, stream: false, format: schema, keep_alive: '24h', ...(think === false ? { think: false } : {}),
+      options: { temperature: 0.2, num_ctx: A.contextTokens, num_predict: maxTokens },
+      messages: [{ role: 'system', content: `${system}\nReply only with JSON that matches the required schema.` }, { role: 'user', content: user }],
+    }),
+    signal: AbortSignal.timeout(A.localTimeoutMin * 60000),
+  });
+  let res = await post(false);
+  let d = await res.json().catch(() => ({}));
+  if (res.status === 400 && /think/i.test(d.error || '')) { res = await post(undefined); d = await res.json().catch(() => ({})); } // model without a thinking switch
+  if (!res.ok || d.error) throw new Error(`Local AI ${res.status}: ${String(d.error || '').slice(0, 300)}`);
+  return parseJson(d.message?.content);
+}
+
 export async function llmJson({ system, user, schema, model, maxTokens = 4000 }) {
+  if (A.provider === 'ollama') return ollamaJson({ system, user, schema, model, maxTokens });
   if (A.provider === 'openai') {
     const res = await fetch(`${A.baseUrl || 'https://api.openai.com/v1'}/chat/completions`, {
       method: 'POST',
@@ -323,7 +364,8 @@ function analyzedToday() {
 export async function startAiWorker() {
   if (A.stt.enabled) { log('ai', `Transcription on — ${A.stt.baseUrl} / ${A.stt.model}`); ensureSttModel(); }
   if (!aiAvailable() && !A.stt.enabled) { log('ai', 'AI coaching off (set AI_API_KEY to enable call sentiment & coaching).'); return; }
-  log('ai', aiConfigured() ? `AI coaching on — ${A.provider} / ${A.model}` : config.demoMode ? 'AI coaching in demo-simulator mode' : 'AI coaching off — calls will be transcribed only');
+  prepareLocalModel();
+  log('ai', aiConfigured() ? `AI coaching on — ${A.provider} / ${A.model}${A.provider === 'ollama' ? ' (free, runs on this server)' : ''}` : config.demoMode ? 'AI coaching in demo-simulator mode' : 'AI coaching off — calls will be transcribed only');
   bus.on('call', (e) => {
     if (!e.inserted || !A.autoAnalyze) return;
     const c = getCall(e.id);
