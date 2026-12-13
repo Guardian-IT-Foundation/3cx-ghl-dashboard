@@ -232,7 +232,11 @@ export async function analyzeCall(id) {
   let a, model;
   if (aiConfigured()) { model = A.model; a = await llmJson({ system: ANALYST_SYSTEM(), user: analysisUser(c), schema: ANALYSIS_SCHEMA, model }); }
   else if (config.demoMode) { model = 'demo-simulator'; a = (await import('./demo-ai.js')).fakeAnalysis(c); }
-  else throw new Error('AI is not configured (set AI_API_KEY)');
+  else {
+    db.prepare(`UPDATE call_analysis SET status='skipped', error=? WHERE call_id=?`).run('Transcribed. AI coaching is off (add AI_API_KEY or a local model).', c.id);
+    bus.emit('analysis', { call_id: c.id, agent_ext: c.agent_ext });
+    return getAnalysis(id);
+  }
   saveAnalysis(c, a, model);
   bus.emit('analysis', { call_id: c.id, agent_ext: c.agent_ext });
   return getAnalysis(id);
@@ -244,8 +248,28 @@ export function getAnalysis(id) {
   return { ...r, data: r.data ? JSON.parse(r.data) : null };
 }
 
-// Optional speech-to-text for recordings 3CX didn't transcribe (OpenAI-compatible /audio/transcriptions).
+// Optional speech-to-text for recordings 3CX didn't transcribe (OpenAI-compatible /audio/transcriptions:
+// the bundled Speaches container, any self-hosted Whisper server, or OpenAI).
+let sttReady = null;
+function ensureSttModel() {
+  // Speaches only serves models that were downloaded first (POST /v1/models/{id}); other servers ignore this.
+  if (sttReady) return sttReady;
+  sttReady = (async () => {
+    if (/api\.openai\.com/.test(A.stt.baseUrl)) return;
+    const h = A.stt.apiKey ? { Authorization: `Bearer ${A.stt.apiKey}` } : {};
+    try {
+      const list = await fetch(`${A.stt.baseUrl}/models`, { headers: h, signal: AbortSignal.timeout(15000) }).then(r => r.ok ? r.json() : null);
+      if (list?.data?.some(m => m.id === A.stt.model)) return;
+      log('ai', `Downloading transcription model ${A.stt.model} (first time only, can take a few minutes)…`);
+      const r = await fetch(`${A.stt.baseUrl}/models/${A.stt.model}`, { method: 'POST', headers: h, signal: AbortSignal.timeout(30 * 60000) });
+      if (r.ok) log('ai', `Transcription model ${A.stt.model} ready`);
+    } catch (e) { sttReady = null; warn('ai', `Transcription server not reachable at ${A.stt.baseUrl}: ${e.message}`); }
+  })();
+  return sttReady;
+}
+
 async function transcribe(c) {
+  await ensureSttModel();
   const headers = {};
   if (config.threecx.fqdn && c.recording_url.includes(config.threecx.fqdn)) {
     try { const { threecxToken } = await import('./threecx.js'); headers.Authorization = `Bearer ${await threecxToken()}`; } catch {}
@@ -255,10 +279,14 @@ async function transcribe(c) {
   const form = new FormData();
   form.append('file', new Blob([await rec.arrayBuffer()], { type: rec.headers.get('content-type') || 'audio/wav' }), `call-${c.id}.wav`);
   form.append('model', A.stt.model);
-  const res = await fetch(`${A.stt.baseUrl}/audio/transcriptions`, { method: 'POST', headers: A.stt.apiKey ? { Authorization: `Bearer ${A.stt.apiKey}` } : {}, body: form, signal: AbortSignal.timeout(300000) });
+  if (A.stt.language) form.append('language', A.stt.language);
+  const t0 = Date.now();
+  const res = await fetch(`${A.stt.baseUrl}/audio/transcriptions`, { method: 'POST', headers: A.stt.apiKey ? { Authorization: `Bearer ${A.stt.apiKey}` } : {}, body: form, signal: AbortSignal.timeout(30 * 60000) });
   const d = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`Transcription failed: ${res.status} ${JSON.stringify(d).slice(0, 200)}`);
-  db.prepare('UPDATE calls SET transcription=? WHERE id=?').run(d.text || '', c.id);
+  db.prepare('UPDATE calls SET transcription=? WHERE id=?').run(String(d.text || '').trim(), c.id);
+  log('ai', `call #${c.id}: transcribed ${fmtDur(c.talk_sec)} of audio in ${Math.round((Date.now() - t0) / 1000)}s`);
+  bus.emit('transcript', { call_id: c.id, agent_ext: c.agent_ext });
   return getCall(c.id);
 }
 
@@ -288,8 +316,9 @@ function analyzedToday() {
 }
 
 export async function startAiWorker() {
-  if (!aiAvailable()) { log('ai', 'AI coaching off (set AI_API_KEY to enable call sentiment & coaching).'); return; }
-  log('ai', aiConfigured() ? `AI coaching on — ${A.provider} / ${A.model}` : 'AI coaching in demo-simulator mode');
+  if (A.stt.enabled) { log('ai', `Transcription on — ${A.stt.baseUrl} / ${A.stt.model}`); ensureSttModel(); }
+  if (!aiAvailable() && !A.stt.enabled) { log('ai', 'AI coaching off (set AI_API_KEY to enable call sentiment & coaching).'); return; }
+  log('ai', aiConfigured() ? `AI coaching on — ${A.provider} / ${A.model}` : config.demoMode ? 'AI coaching in demo-simulator mode' : 'AI coaching off — calls will be transcribed only');
   bus.on('call', (e) => {
     if (!e.inserted || !A.autoAnalyze) return;
     const c = getCall(e.id);

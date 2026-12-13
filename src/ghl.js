@@ -192,6 +192,7 @@ export async function startGhlWorker() {
   if (!ghlConfigured()) { log('ghl', 'GHL sync disabled or not configured — calls are stored locally only.'); return; }
   log('ghl', `Sync worker started for location ${G.locationId}`);
   bus.on('call', (e) => { if (e.inserted) kickSync(); });
+  bus.on('transcript', (e) => pushTranscript(e.call_id).catch(err => warn('ghl', `Transcript note for call #${e.call_id}: ${err.message}`)));
   if (G.addAiNotes) bus.on('analysis', (e) => pushAiReview(e.call_id).catch(err => warn('ghl', `AI note for call #${e.call_id}: ${err.message}`)));
   for (;;) {
     const batch = db.prepare(`SELECT * FROM calls WHERE ghl_status='pending' AND ghl_next_attempt_ms <= ? ORDER BY start_ms LIMIT 20`).all(Date.now());
@@ -199,6 +200,15 @@ export async function startGhlWorker() {
     if (!batch.length) await new Promise(r => { wake = r; setTimeout(r, 10000); });
     wake = null;
   }
+}
+
+// When a recording is transcribed after the call was already logged, add the transcript as its own note.
+async function pushTranscript(callId) {
+  const c = getCall(callId);
+  if (!c?.ghl_contact_id || c.ghl_status !== 'synced' || !c.transcription) return;
+  if (db.prepare('SELECT 1 FROM kv WHERE key=?').get(`txnote:${callId}`)) return;
+  db.prepare('INSERT OR IGNORE INTO kv(key,value) VALUES(?,?)').run(`txnote:${callId}`, '1');
+  await ghl('POST', `/contacts/${c.ghl_contact_id}/notes`, { body: `📝 Call transcript — ext ${c.agent_ext}, ${c.local_date}\n\n${c.transcription.slice(0, 20000)}\n\nFull call: ${config.publicUrl}/#/call/${callId}` });
 }
 
 // After AI analysis, add a short review note + interest tag to the GHL contact (once per call).

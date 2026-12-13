@@ -96,6 +96,7 @@ export const config = {
       baseUrl: env('STT_BASE_URL', 'https://api.openai.com/v1').replace(/\/$/, ''),
       apiKey: env('STT_API_KEY', ''),
       model: env('STT_MODEL', 'whisper-1'),
+      language: env('STT_LANGUAGE', 'en'),                // blank = auto-detect
     },
   },
 

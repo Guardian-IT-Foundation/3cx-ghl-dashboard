@@ -8,6 +8,12 @@
 #             ADMIN_PASSWORD   first admin login password (10+ characters); username is "admin"
 # Optional:   GHL_PRIVATE_TOKEN, GHL_LOCATION_ID, THREECX_FQDN, THREECX_CLIENT_ID, THREECX_CLIENT_SECRET,
 #             AI_API_KEY, AI_COMPANY_CONTEXT, TIMEZONE, DEMO_MODE=true (sample data), APP_VERSION
+#             XAPI_PUSH_TO_GHL=true  also push calls recovered from the 3CX call log to GHL
+# Transcription (free, runs in the bundled "speaches" container; on by default):
+#             STT_ENABLED=false to turn off, STT_MODEL to change the Whisper model,
+#             STT_BASE_URL to point at a GPU server instead (e.g. http://192.168.x.x:8000/v1)
+# AI coaching with a free local model instead of Claude:
+#             AI_PROVIDER=openai, AI_BASE_URL=http://<ollama-host>:11434/v1, AI_MODEL=<model name>
 
 services:
   app:
@@ -25,9 +31,19 @@ services:
       THREECX_CLIENT_SECRET: ${THREECX_CLIENT_SECRET:-}
       AI_API_KEY: ${AI_API_KEY:-}
       AI_COMPANY_CONTEXT: ${AI_COMPANY_CONTEXT:-}
+      AI_PROVIDER: ${AI_PROVIDER:-anthropic}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_MODEL: ${AI_MODEL:-claude-sonnet-5-5}
+      AI_MAX_CALLS_PER_DAY: ${AI_MAX_CALLS_PER_DAY:-500}
+      STT_ENABLED: ${STT_ENABLED:-true}
+      STT_BASE_URL: ${STT_BASE_URL:-http://speaches:8000/v1}
+      STT_API_KEY: ${STT_API_KEY:-}
+      STT_MODEL: ${STT_MODEL:-Systran/faster-distil-whisper-small.en}
+      STT_LANGUAGE: ${STT_LANGUAGE:-en}
+      XAPI_PUSH_TO_GHL: ${XAPI_PUSH_TO_GHL:-false}
     volumes:
       - app-data:/data            # database, generated secrets and nightly backups
-    networks: [web]
+    networks: [web, stt]
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]
@@ -38,6 +54,16 @@ services:
       - traefik.http.routers.calls.entrypoints=websecure
       - traefik.http.routers.calls.tls.certresolver=le
       - traefik.http.services.calls.loadbalancer.server.port=8080
+
+  # Free self-hosted call transcription (Whisper via Speaches). Not exposed outside the stack.
+  # The model downloads automatically the first time (~500 MB) and is kept in the stt-models volume.
+  speaches:
+    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    restart: unless-stopped
+    volumes:
+      - stt-models:/home/ubuntu/.cache/huggingface/hub
+    networks: [stt]
+    security_opt: ["no-new-privileges:true"]
 
   # HTTPS + free auto-renewing Let's Encrypt certificate
   traefik:
@@ -80,9 +106,11 @@ services:
 volumes:
   app-data:
   certs:
+  stt-models:
 
 networks:
   web:
     name: calls_web
   socket:
     internal: true
+  stt:

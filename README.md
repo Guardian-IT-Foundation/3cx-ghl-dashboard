@@ -151,3 +151,13 @@ Each conversation with a transcript is analyzed automatically. The analysis cove
 - 3CX doesn't put its internal call ID into journaling data. When the same call arrives twice (journaling and the call log), the two copies are merged if the agent and number match and the start times are within 15 s.
 - The XAPI call-log endpoint (`ReportCallLogData`) isn't officially documented by 3CX. The parser reads field names defensively. If your build names them differently, journaling still works and only reconciliation is affected.
 - Recording links point at 3CX and need a 3CX sign-in to play.
+
+## Free call transcription
+
+The stack includes **Speaches** (open-source Whisper server), so recorded calls are transcribed on your own server at no cost. It's on by default (`STT_ENABLED=true`).
+
+- **Needs:** call recording turned on in 3CX, and the CRM template set up (that's how the dashboard learns each call's recording link).
+- **First run:** the Whisper model (~500 MB) downloads automatically. Watch the app logs for `Transcription model … ready`.
+- **Where transcripts show up:** in the call drawer on the dashboard, and as a "Call transcript" note on the GHL contact.
+- **Faster/more accurate:** run Speaches on a GPU machine (`ghcr.io/speaches-ai/speaches:latest-cuda`) and set `STT_BASE_URL=http://<gpu-host>:8000/v1`. With a GPU you can use `STT_MODEL=Systran/faster-whisper-large-v3`.
+- **AI coaching without Claude:** set `AI_PROVIDER=openai`, `AI_BASE_URL=http://<ollama-host>:11434/v1`, `AI_MODEL=<model>`. Without any AI configured, calls are still transcribed.
