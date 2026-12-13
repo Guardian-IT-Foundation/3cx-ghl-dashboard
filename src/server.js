@@ -47,7 +47,9 @@ const SECURITY_HEADERS = {
 };
 
 // Behind one trusted proxy (Traefik/nginx) the real client IP is the LAST X-Forwarded-For entry; earlier ones are client-supplied.
-const clientIp = (req) => (TRUST_PROXY && String(req.headers['x-forwarded-for'] || '').split(',').pop().trim()) || req.socket.remoteAddress || '';
+// Behind Traefik or a Cloudflare Tunnel the socket address is the proxy's, so use the forwarded client IP
+// (the app port is never published, so these headers can only come from our own proxies).
+const clientIp = (req) => (TRUST_PROXY && (String(req.headers['cf-connecting-ip'] || '').trim() || String(req.headers['x-forwarded-for'] || '').split(',').pop().trim())) || req.socket.remoteAddress || '';
 const wantsGzip = (req) => /\bgzip\b/.test(req.headers['accept-encoding'] || '');
 
 function send(req, res, status, body, headers = {}) {

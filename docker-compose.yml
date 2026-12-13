@@ -12,6 +12,7 @@
 # Transcription (free, runs in the bundled "speaches" container; on by default):
 #             STT_ENABLED=false to turn off, STT_MODEL to change the Whisper model,
 #             STT_BASE_URL to point at a GPU server instead (e.g. http://192.168.x.x:8000/v1)
+# Public access with Cloudflare Tunnel (no open ports): CLOUDFLARE_TUNNEL_TOKEN, and set DOMAIN to the tunnel hostname.
 # AI coaching (sentiment + call reviews): free local model in the bundled "ollama" container by default.
 #             AI_MODEL to pick another model (downloads automatically), AI_BASE_URL=http://<gpu-host>:11434 to use a GPU machine.
 #             To use Claude instead: AI_PROVIDER=anthropic, AI_MODEL=claude-sonnet-5-5, AI_API_KEY=sk-ant-...
@@ -22,6 +23,7 @@ services:
     restart: unless-stopped
     environment:
       PUBLIC_URL: https://${DOMAIN}
+      TRUST_PROXY: "true"             # real visitor IPs come from Traefik / Cloudflare (login rate limits)
       TIMEZONE: ${TIMEZONE:-America/New_York}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       DEMO_MODE: ${DEMO_MODE:-false}
@@ -82,7 +84,18 @@ services:
     networks: [ai]
     security_opt: ["no-new-privileges:true"]
 
-  # HTTPS + free auto-renewing Let's Encrypt certificate
+  # Cloudflare Tunnel: publishes the dashboard at https://DOMAIN without port forwarding.
+  # In the tunnel's route, set the service to  http://app:8080
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    networks: [web]
+    security_opt: ["no-new-privileges:true"]
+
+  # HTTPS + free auto-renewing Let's Encrypt certificate (for direct access; optional when using the tunnel)
   traefik:
     image: traefik:v3.7
     restart: unless-stopped
