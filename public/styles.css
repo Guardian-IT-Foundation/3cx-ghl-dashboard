@@ -206,3 +206,9 @@ tr.muted td { color: var(--text-tertiary); }
   .report { max-width: none; padding: 0; }
   .item, .box, table { break-inside: avoid; }
 }
+
+/* call recording player */
+.rec { margin: 14px 0 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2, transparent); }
+.rec audio { width: 100%; height: 36px; display: block; }
+.rec-row { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.rec-row .btn.on { outline: 2px solid var(--accent, currentColor); outline-offset: -2px; }

@@ -69,14 +69,14 @@ export function myDay(ext) {
 db.exec(`CREATE TABLE IF NOT EXISTS library (call_id INTEGER PRIMARY KEY, skill TEXT DEFAULT '', note TEXT DEFAULT '', pinned_by TEXT, created_ms INTEGER)`);
 export function library({ skill } = {}) {
   const nm = names();
-  const pinned = db.prepare(`SELECT l.*, c.agent_ext, c.start_ms, c.talk_sec, c.recording_url, a.data FROM library l JOIN calls c ON c.id=l.call_id LEFT JOIN call_analysis a ON a.call_id=l.call_id ORDER BY l.created_ms DESC`).all();
-  const auto = db.prepare(`SELECT a.call_id, c.agent_ext, c.start_ms, c.talk_sec, c.recording_url, a.data, a.interest_end - a.interest_start lift FROM call_analysis a JOIN calls c ON c.id=a.call_id
+  const pinned = db.prepare(`SELECT l.*, c.agent_ext, c.start_ms, c.talk_sec, c.recording_url, c.recording_id, c.recording_file, a.data FROM library l JOIN calls c ON c.id=l.call_id LEFT JOIN call_analysis a ON a.call_id=l.call_id ORDER BY l.created_ms DESC`).all();
+  const auto = db.prepare(`SELECT a.call_id, c.agent_ext, c.start_ms, c.talk_sec, c.recording_url, c.recording_id, c.recording_file, a.data, a.interest_end - a.interest_start lift FROM call_analysis a JOIN calls c ON c.id=a.call_id
     WHERE a.status='done' AND a.call_type='conversation' AND a.local_date >= ? AND (a.interest_end - a.interest_start) >= 30 AND a.outcome IN ('meeting_booked','interested_follow_up')
     ORDER BY lift DESC LIMIT 60`).all(addDays(todayLocal(), -90));
   const shape = (r, isPinned) => {
     const d = JSON.parse(r.data || '{}');
     const top = (d.skills || []).filter(s => s.score === 5).map(s => s.skill);
-    return { call_id: r.call_id, agent: nm.get(r.agent_ext) || `Ext ${r.agent_ext}`, start_ms: r.start_ms, talk_sec: r.talk_sec, hasRecording: Boolean(r.recording_url),
+    return { call_id: r.call_id, agent: nm.get(r.agent_ext) || `Ext ${r.agent_ext}`, start_ms: r.start_ms, talk_sec: r.talk_sec, hasRecording: Boolean(r.recording_url || r.recording_id || r.recording_file),
       summary: d.summary || '', interest: d.interest ? `${d.interest.start}→${d.interest.end}` : '', outcome: d.outcome || '', topSkills: top, skill: r.skill || top[0] || '',
       moment: (d.key_moments || []).find(m => m.impact === 'positive') || null, pinned: isPinned, note: r.note || '' };
   };

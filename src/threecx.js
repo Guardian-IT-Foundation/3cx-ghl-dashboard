@@ -8,12 +8,14 @@ import { log, warn, sleep, normalizePhone, prettyPhone } from './util.js';
 
 const T = config.threecx;
 export const threecxConfigured = () => Boolean(T.fqdn && T.clientId && T.clientSecret);
-const base = () => `https://${T.fqdn}`;
+const base = () => T.baseUrl || `https://${T.fqdn}`;
+export const threecxBase = base;
 
 // ---- token -------------------------------------------------------------------
 let token = { value: '', exp: 0 };
 let tokenPending = null;
 export async function threecxToken() { return getToken(); }
+export const threecxApi = (p) => api(p);
 // One shared login: 3CX keeps only the newest token valid, so parallel logins would cancel each other.
 async function getToken() {
   if (token.value && Date.now() < token.exp - 60000) return token.value;

@@ -50,6 +50,7 @@ export const config = {
 
   threecx: {
     fqdn: env('THREECX_FQDN', '').replace(/^https?:\/\//, '').replace(/\/$/, ''),
+    baseUrl: env('THREECX_BASE_URL', '').replace(/\/$/, ''),   // testing only; normally https://THREECX_FQDN
     clientId: env('THREECX_CLIENT_ID', ''),
     clientSecret: env('THREECX_CLIENT_SECRET', ''),
     livePresence: bool('THREECX_LIVE_PRESENCE', true),
@@ -98,6 +99,14 @@ export const config = {
       model: env('STT_MODEL', 'whisper-1'),
       language: env('STT_LANGUAGE', 'en'),                // blank = auto-detect
     },
+  },
+
+  recordings: {
+    enabled: bool('RECORDINGS_SYNC', true),              // find each call's recording in 3CX
+    archive: bool('RECORDINGS_ARCHIVE', true),           // keep a copy on this server (plays even after 3CX purges it)
+    keepDays: int('RECORDINGS_KEEP_DAYS', 0),            // 0 = keep forever
+    minFreeGb: int('RECORDINGS_MIN_FREE_GB', 5),         // pause archiving when the disk gets this full
+    syncMinutes: int('RECORDINGS_SYNC_MINUTES', 2),
   },
 
   backup: {

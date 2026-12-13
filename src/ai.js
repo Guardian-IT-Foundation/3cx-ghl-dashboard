@@ -7,6 +7,7 @@ import { config } from './config.js';
 import { db, getCall, listAgents, getAgent } from './db.js';
 import { bus } from './bus.js';
 import { cached } from './cache.js';
+import { hasRecording } from './recordings.js';
 import { log, warn, sleep, todayLocal, fmtDur } from './util.js';
 
 const A = config.ai;
@@ -224,7 +225,7 @@ const clamp = (v, lo, hi) => (v == null || !Number.isFinite(+v)) ? null : Math.m
 export async function analyzeCall(id) {
   let c = getCall(id);
   if (!c) throw new Error('Call not found');
-  if (!c.transcription && A.stt.enabled && c.recording_url) c = await transcribe(c);
+  if (!c.transcription && A.stt.enabled && hasRecording(c)) c = await transcribe(c);
   if (!eligible(c)) {
     db.prepare(`INSERT INTO call_analysis(call_id, agent_ext, local_date, status, error) VALUES(?,?,?,?,?) ON CONFLICT(call_id) DO UPDATE SET status='skipped', error=excluded.error`)
       .run(c.id, c.agent_ext, c.local_date, 'skipped', c.transcription ? `Shorter than ${A.minTalkSeconds}s of talk` : 'No transcript (turn on 3CX transcription or STT_ENABLED)');
@@ -271,14 +272,10 @@ function ensureSttModel() {
 
 async function transcribe(c) {
   await ensureSttModel();
-  const headers = {};
-  if (config.threecx.fqdn && c.recording_url.includes(config.threecx.fqdn)) {
-    try { const { threecxToken } = await import('./threecx.js'); headers.Authorization = `Bearer ${await threecxToken()}`; } catch {}
-  }
-  const rec = await fetch(c.recording_url, { headers, signal: AbortSignal.timeout(120000) });
-  if (!rec.ok) throw new Error(`Recording download failed: ${rec.status}`);
+  const { recordingBlob } = await import('./recordings.js');
+  const audio = await recordingBlob(c.id);
   const form = new FormData();
-  form.append('file', new Blob([await rec.arrayBuffer()], { type: rec.headers.get('content-type') || 'audio/wav' }), `call-${c.id}.wav`);
+  form.append('file', audio.blob, audio.name);
   form.append('model', A.stt.model);
   if (A.stt.language) form.append('language', A.stt.language);
   const t0 = Date.now();
@@ -302,7 +299,7 @@ export function queueAnalysis({ from, to, agent, ids, force = false }) {
     const p = [from, to]; let w = 'c.local_date BETWEEN ? AND ?';
     if (agent) { w += ' AND c.agent_ext=?'; p.push(agent); }
     rows = db.prepare(`SELECT c.id FROM calls c LEFT JOIN call_analysis a ON a.call_id=c.id
-      WHERE ${w} AND c.talk_sec >= ? AND (length(c.transcription) >= 80 ${A.stt.enabled ? "OR c.recording_url <> ''" : ''}) ${force ? '' : "AND (a.call_id IS NULL OR a.status='failed')"}`)
+      WHERE ${w} AND c.talk_sec >= ? AND (length(c.transcription) >= 80 ${A.stt.enabled ? "OR c.recording_url <> '' OR c.recording_id <> '' OR c.recording_file <> ''" : ''}) ${force ? '' : "AND (a.call_id IS NULL OR a.status='failed')"}`)
       .all(...p, A.minTalkSeconds).map(r => r.id);
   }
   const ins = db.prepare(`INSERT INTO call_analysis(call_id, agent_ext, local_date, status) SELECT id, agent_ext, local_date, 'queued' FROM calls WHERE id=?
@@ -323,7 +320,13 @@ export async function startAiWorker() {
   bus.on('call', (e) => {
     if (!e.inserted || !A.autoAnalyze) return;
     const c = getCall(e.id);
-    if (eligible(c) || (A.stt.enabled && c?.recording_url && c.talk_sec >= A.minTalkSeconds)) queueAnalysis({ ids: [e.id] });
+    if (eligible(c) || (A.stt.enabled && hasRecording(c) && c.talk_sec >= A.minTalkSeconds)) queueAnalysis({ ids: [e.id] });
+  });
+  // A recording matched after the call was logged: transcribe/analyze it now.
+  bus.on('recording', (e) => {
+    if (!A.autoAnalyze || !A.stt.enabled) return;
+    const c = getCall(e.call_id);
+    if (c && !c.transcription && c.talk_sec >= A.minTalkSeconds) queueAnalysis({ ids: [c.id] });
   });
   const lane = async () => {
     for (;;) {
@@ -356,7 +359,7 @@ function coachingData({ from, to, agent }) {
   const p = [from, to]; let w = 'a.local_date BETWEEN ? AND ?';
   if (agent) { w += ' AND a.agent_ext=?'; p.push(String(agent)); }
   const rows = db.prepare(`SELECT a.*, c.talk_sec, c.start_ms, c.number_e164, c.contact_name FROM call_analysis a JOIN calls c ON c.id=a.call_id WHERE ${w} AND a.status='done'`).all(...p);
-  const eligibleCount = db.prepare(`SELECT COUNT(*) n FROM calls c WHERE c.local_date BETWEEN ? AND ? ${agent ? 'AND c.agent_ext=?' : ''} AND c.talk_sec >= ? AND (length(c.transcription) >= 80 ${A.stt.enabled ? "OR c.recording_url <> ''" : ''})`).get(...p, A.minTalkSeconds).n;
+  const eligibleCount = db.prepare(`SELECT COUNT(*) n FROM calls c WHERE c.local_date BETWEEN ? AND ? ${agent ? 'AND c.agent_ext=?' : ''} AND c.talk_sec >= ? AND (length(c.transcription) >= 80 ${A.stt.enabled ? "OR c.recording_url <> '' OR c.recording_id <> '' OR c.recording_file <> ''" : ''})`).get(...p, A.minTalkSeconds).n;
   const st = db.prepare(`SELECT status, COUNT(*) n FROM call_analysis a WHERE ${w} GROUP BY status`).all(...p);
   const status = Object.fromEntries(st.map(r => [r.status, r.n]));
   const names = new Map(listAgents().map(a => [a.ext, a.name]));

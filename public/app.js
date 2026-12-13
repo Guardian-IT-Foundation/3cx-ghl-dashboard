@@ -712,12 +712,18 @@ async function openDrawer(id, quiet = false) {
   const dw = root.querySelector('.drawer');
   if (!dw) return;
   if (c.error) { dw.innerHTML = `<div class="empty">${esc(c.error)}</div>`; return; }
+  const keepAudio = quiet ? dw.querySelector('#daudio') : null; // live refreshes must not interrupt playback
   dw.innerHTML = `
     <div style="display:flex;align-items:start;gap:10px">
       <div><div class="tiny">${c.direction === 'outbound' ? 'Outbound' : 'Inbound'} call #${c.id}</div><h2>${fmt.phone(c.number_e164) || esc(c.number_raw)}</h2>
       <div class="sub">${esc(c.contact_name || '')}</div></div>
       <span class="spacer"></span><button class="btn small" id="dclose" aria-label="Close">✕</button>
     </div>
+    ${(c.recording_id || c.recording_file || c.recording_url) ? `<div class="rec">
+      <audio controls preload="none" src="/api/calls/${c.id}/recording" id="daudio"></audio>
+      <div class="rec-row tiny"><span id="drecmsg">Call recording</span><span class="spacer"></span>
+        <button class="btn small" data-rate="1">1×</button><button class="btn small" data-rate="1.5">1.5×</button><button class="btn small" data-rate="2">2×</button>
+        <a class="btn small" href="/api/calls/${c.id}/recording" download="call-${c.id}">Download</a></div></div>` : ''}
     <dl class="kv">
       <dt>Outcome</dt><dd><b>${esc(OUTCOME[c.outcome] || c.outcome)}</b>${c.conversation ? ' · conversation' : ''}</dd>
       <dt>Agent</dt><dd><a href="#/agent/${esc(c.agent_ext)}" id="dagent">${esc(c.agent?.name || 'Ext ' + c.agent_ext)}</a> (ext ${esc(c.agent_ext)})</dd>
@@ -727,7 +733,6 @@ async function openDrawer(id, quiet = false) {
       ${c.queue_ext ? `<dt>Queue</dt><dd>${esc(c.queue_ext)}</dd>` : ''}
       ${c.disposition ? `<dt>Agent outcome</dt><dd><b>${esc(F.DISPO_LABEL[c.disposition] || c.disposition)}</b></dd>` : ''}
       <dt>3CX type</dt><dd>${esc(c.call_type || '—')} <span class="tiny">via ${esc(c.source)}</span></dd>
-      ${safeUrl(c.recording_url) ? `<dt>Recording</dt><dd><a href="${esc(safeUrl(c.recording_url))}" target="_blank" rel="noopener">Open recording</a> <span class="tiny">(needs 3CX sign-in)</span></dd>` : ''}
       <dt>GoHighLevel</dt><dd>${syncPill(c.ghl_status)} ${c.contactUrl ? `<a href="${esc(c.contactUrl)}" target="_blank" rel="noopener">Open contact</a>` : ''} ${c.ghl_contact_created ? '<span class="tiny">(created by this call)</span>' : ''}
         ${c.ghl_error ? `<div class="tiny" style="color:var(--critical-text);margin-top:4px">${esc(c.ghl_error)}</div>` : ''}
         ${['failed', 'skipped'].includes(c.ghl_status) && c.number_e164 ? '<div style="margin-top:6px"><button class="btn small" id="dretry">Send to GHL now</button></div>' : ''}</dd>
@@ -744,7 +749,26 @@ async function openDrawer(id, quiet = false) {
   const rb = $('#dretry'); if (rb) rb.onclick = async () => { rb.disabled = true; await api(`/api/calls/${id}/retry`, { method: 'POST' }); openDrawer(id, true); };
   dw.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => openDrawer(tr.dataset.id));
   bindAiSection(c, id);
+  bindPlayer(dw, keepAudio);
   F.drawerExtras(dw, c, id);
+}
+
+function bindPlayer(dw, keep) {
+  let au = dw.querySelector('#daudio'); if (!au) return;
+  if (keep) { au.replaceWith(keep); au = keep; }
+  const msg = dw.querySelector('#drecmsg');
+  dw.querySelectorAll('[data-rate]').forEach(b => {
+    b.classList.toggle('on', +b.dataset.rate === (au.playbackRate || 1));
+    b.onclick = () => { au.playbackRate = +b.dataset.rate; dw.querySelectorAll('[data-rate]').forEach(x => x.classList.toggle('on', x === b)); };
+  });
+  au.onerror = async () => {
+    msg.textContent = 'Loading recording from 3CX failed';
+    const r = await fetch(au.src, { headers: { Range: 'bytes=0-1' } }).catch(() => null);
+    const d = r && !r.ok ? await r.json().catch(() => null) : null;
+    if (d?.error) msg.textContent = d.error;
+  };
+  au.onwaiting = () => { if (au.currentTime === 0) msg.textContent = 'Fetching recording from 3CX…'; };
+  au.onplaying = () => { msg.textContent = 'Call recording'; };
 }
 
 // ---------------------------------------------------------------- login & boot

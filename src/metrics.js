@@ -226,7 +226,7 @@ function callListData(qs, range) {
   const offset = Math.max(0, parseInt(qs.get('offset') || '0', 10));
   const total = db.prepare(`SELECT COUNT(*) n FROM calls WHERE ${w}`).get(...p).n;
   const rows = db.prepare(`SELECT id, agent_ext, direction, outcome, answered, number_e164, contact_name, start_ms, ring_sec, talk_sec,
-      recording_url <> '' has_recording, summary <> '' has_summary, ghl_status, ghl_contact_id, source
+      (recording_url <> '' OR recording_id <> '' OR recording_file <> '') has_recording, summary <> '' has_summary, ghl_status, ghl_contact_id, source
     FROM calls WHERE ${w} ORDER BY ${sort} ${dir}, id DESC LIMIT ? OFFSET ?`).all(...p, limit, offset);
   const names = new Map(listAgents().map(a => [a.ext, a.name]));
   return { total, rows: rows.map(r => ({ ...r, agent_name: names.get(r.agent_ext) || `Ext ${r.agent_ext}` })) };

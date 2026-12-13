@@ -12,6 +12,7 @@ import { demoBusy } from './dialer.js';
 import './followups.js';
 import { startDigestScheduler } from './insights.js';
 import { startThreeCx, applySnapshot } from './threecx.js';
+import { startRecordings } from './recordings.js';
 import { log, warn, localParts } from './util.js';
 
 for (const w of configWarnings()) warn('config', w);
@@ -29,6 +30,7 @@ log('3cx', `Bridge key for the 3CX CRM template: ${bridgeSecret}`);
 startServer();
 startGhlWorker().catch(e => warn('ghl', 'worker crashed:', e.message));
 startThreeCx();
+startRecordings();
 startAiWorker().catch(e => warn('ai', 'worker crashed:', e.message));
 startJobs().catch(e => warn('jobs', 'worker crashed:', e.message));
 startDigestScheduler();
