@@ -4,6 +4,7 @@ import tls from 'node:tls';
 import { config } from './config.js';
 import { db, getAgent, agentName, listAgents, kv } from './db.js';
 import { bus } from './bus.js';
+import { cached } from './cache.js';
 import { getSettings } from './settings.js';
 import { presence } from './threecx.js';
 import { SKILLS } from './ai.js';
@@ -112,7 +113,8 @@ function weekly(ext, startDate, weeks = 12) {
     return { week: i + 1, dials: r.dials || 0, connectRate: pct(r.connects || 0, r.dials || 0), conversations: r.conv || 0, meetings: meet.get(i + 1) || 0, skill: sk ? sk.reduce((a, b) => a + b, 0) / sk.length : null };
   });
 }
-export function ramp() {
+export function ramp() { return cached('ramp', { days: 9999 }, rampData); }
+function rampData() {
   const users = new Map(listUsers().filter(u => u.role === 'agent').map(u => [u.ext, u]));
   const nm = names();
   const firstCall = new Map(db.prepare(`SELECT agent_ext, MIN(local_date) d FROM calls GROUP BY agent_ext`).all().map(r => [r.agent_ext, r.d]));

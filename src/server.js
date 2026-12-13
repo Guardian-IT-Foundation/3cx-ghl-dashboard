@@ -20,6 +20,7 @@ import { findContactByPhone, contactUrl, ghlConfigured, retryCall, retryAllFaile
 import { aiAvailable, analyzeCall, getAnalysis, queueAnalysis, coachingStats, createReport, listReports, getReport, SKILLS } from './ai.js';
 import { presence } from './threecx.js';
 import { bus } from './bus.js';
+import { invalidate } from './cache.js';
 import { db, getCall } from './db.js';
 import { normalizePhone, log, warn } from './util.js';
 
@@ -234,9 +235,9 @@ export function createServer() {
         if (del && (m = /^\/api\/compliance\/dnc\/([+\d]{4,16})$/.exec(p))) { removeDnc(m[1]); return send(req, res, 200, { ok: true }); }
         if (post && p === '/api/digest/send') return send(req, res, 200, await sendDigest());
         if (p === '/api/admin/settings' && !post) return send(req, res, 200, getSettings());
-        if (p === '/api/admin/settings' && post) return send(req, res, 200, saveSettings(await body()));
+        if (p === '/api/admin/settings' && post) { const r = saveSettings(await body()); invalidate(); return send(req, res, 200, r); }
         if (p === '/api/admin/users' && !post) return send(req, res, 200, listUsers());
-        if (p === '/api/admin/users' && post) return send(req, res, 200, saveUser(await body()));
+        if (p === '/api/admin/users' && post) { const r = saveUser(await body()); invalidate(); return send(req, res, 200, r); }
         if (del && (m = /^\/api\/admin\/users\/([a-z0-9._-]{2,40})$/.exec(p))) { need(m[1] !== user.username); deleteUser(m[1]); return send(req, res, 200, { ok: true }); }
         if (p === '/api/admin/tv') return send(req, res, 200, { url: `${config.publicUrl}/#/tv?token=${post ? rotateTvToken() : tvToken()}` });
         if (p === '/api/admin/ghl') {

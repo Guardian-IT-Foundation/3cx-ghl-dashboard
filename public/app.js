@@ -131,8 +131,20 @@ function connectStream() {
   es.addEventListener('queue', () => { if (route().path === '/dial' || route().path === '/me') scheduleRefresh(150); });
   es.addEventListener('followup', () => { if (route().path === '/me') scheduleRefresh(300); });
 }
-function scheduleRefresh(ms = 300) { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => loadView({ quiet: true }), ms); }
-setInterval(() => { if (!S.live && S.me) loadView({ quiet: true }); }, 30000); // fallback if the stream drops
+// Hidden tabs don't refresh; they catch up once when shown. Only one refresh runs at a time,
+// and changes that arrive mid-refresh trigger exactly one more.
+let stale = false, loading = false, again = false;
+function scheduleRefresh(ms = 300) {
+  if (document.hidden && route().path !== '/tv') { stale = true; return; }
+  clearTimeout(refreshTimer); refreshTimer = setTimeout(quietLoad, ms);
+}
+async function quietLoad() {
+  if (loading) { again = true; return; }
+  loading = true;
+  try { await loadView({ quiet: true }); } finally { loading = false; if (again) { again = false; scheduleRefresh(150); } }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && stale && S.me) { stale = false; scheduleRefresh(50); } });
+setInterval(() => { if (!S.live && S.me) scheduleRefresh(0); }, 30000); // fallback if the stream drops
 setInterval(() => { // tick live timers
   document.querySelectorAll('[data-since]').forEach(el => {
     const s = +el.dataset.since; const tm = el.querySelector('.tm'); if (s && tm) tm.textContent = fmt.clock((Date.now() - s) / 1000);

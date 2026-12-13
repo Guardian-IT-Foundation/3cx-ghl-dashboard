@@ -4,10 +4,12 @@ import { config } from './config.js';
 import { presence } from './threecx.js';
 import { contactUrl } from './ghl.js';
 import { addDays, todayLocal } from './util.js';
+import { cached } from './cache.js';
 
 const CONV = () => config.conversationSeconds;
 
-const totalsSql = () => `
+// Additive columns: cheap, and summable across agents.
+const sumsSql = () => `
   COUNT(*)                                                         AS calls,
   SUM(direction='outbound')                                        AS dials,
   SUM(direction='outbound' AND answered=1)                         AS connects,
@@ -18,11 +20,26 @@ const totalsSql = () => `
   COALESCE(SUM(talk_sec),0)                                        AS talk_sec,
   COALESCE(SUM(CASE WHEN direction='outbound' THEN talk_sec END),0) AS out_talk_sec,
   MAX(talk_sec)                                                    AS longest_sec,
-  COUNT(DISTINCT CASE WHEN direction='outbound' THEN number_e164 END) AS unique_numbers,
   COUNT(DISTINCT local_date)                                       AS active_days,
-  COUNT(DISTINCT local_date || '-' || local_hour)                  AS active_hours,
   MIN(start_ms)                                                    AS first_ms,
   MAX(start_ms)                                                    AS last_ms`;
+// Distinct counts are the expensive part, so they are only computed where they are shown.
+const totalsSql = () => `${sumsSql()},
+  COUNT(DISTINCT CASE WHEN direction='outbound' THEN number_e164 END) AS unique_numbers,
+  COUNT(DISTINCT local_date || '-' || local_hour)                  AS active_hours`;
+
+const ADD = ['calls', 'dials', 'connects', 'conversations', 'inbound', 'inbound_answered', 'missed', 'talk_sec', 'out_talk_sec'];
+function combine(rows) {
+  const t = Object.fromEntries(ADD.map(k => [k, 0]));
+  t.longest_sec = 0; t.first_ms = 0; t.last_ms = 0;
+  for (const r of rows) {
+    for (const k of ADD) t[k] += Number(r[k] || 0);
+    t.longest_sec = Math.max(t.longest_sec, r.longest_sec || 0);
+    if (r.first_ms && (!t.first_ms || r.first_ms < t.first_ms)) t.first_ms = r.first_ms;
+    if (r.last_ms > t.last_ms) t.last_ms = r.last_ms;
+  }
+  return t;
+}
 
 function finish(t) {
   const n = (k) => Number(t?.[k] || 0);
@@ -60,6 +77,11 @@ function where(range, ext, prev = false) {
 function totals(range, ext, prev) {
   const { w, p } = where(range, ext, prev);
   return finish(db.prepare(`SELECT ${totalsSql()} FROM calls WHERE ${w}`).get(...p));
+}
+
+function prevTotals(range, ext) {
+  const { w, p } = where(range, ext, true);
+  return finish(db.prepare(`SELECT ${sumsSql()} FROM calls WHERE ${w}`).get(...p));
 }
 
 function trend(range, ext) {
@@ -100,7 +122,7 @@ function hourly(range, ext) {
 }
 
 function syncStats() {
-  const r = db.prepare(`SELECT ghl_status s, COUNT(*) n FROM calls WHERE start_ms > ? GROUP BY ghl_status`).all(Date.now() - 7 * 86400000);
+  const r = db.prepare(`SELECT ghl_status s, COUNT(*) n FROM calls INDEXED BY idx_calls_agg WHERE local_date >= ? GROUP BY ghl_status`).all(addDays(todayLocal(), -7));
   return Object.fromEntries(r.map(x => [x.s, x.n]));
 }
 
@@ -109,23 +131,42 @@ function presenceFor(ext) {
   return p ? { state: p.state, since: p.since, number: p.number || '', name: p.name || '' } : { state: 'unknown' };
 }
 
+// Numbers only (no live presence), so the result can be cached and shared by every viewer.
+function overviewData(range) {
+  const { w, p } = where(range), pv = where(range, null, true);
+  const rows = db.prepare(`SELECT agent_ext, ${sumsSql()} FROM calls WHERE ${w} GROUP BY agent_ext`).all(...p);
+  const hours = new Map(db.prepare(`SELECT agent_ext, COUNT(*) n FROM (SELECT DISTINCT agent_ext, local_date, local_hour FROM calls WHERE ${w}) GROUP BY agent_ext`).all(...p).map(r => [r.agent_ext, r.n]));
+  const prevRows = db.prepare(`SELECT agent_ext, ${sumsSql()} FROM calls WHERE ${pv.w} GROUP BY agent_ext`).all(...pv.p);
+  const team = db.prepare(`SELECT COUNT(DISTINCT CASE WHEN direction='outbound' THEN number_e164 END) unique_numbers, COUNT(DISTINCT local_date) active_days FROM calls WHERE ${w}`).get(...p);
+  const teamHours = db.prepare(`SELECT COUNT(*) n FROM (SELECT DISTINCT local_date, local_hour FROM calls WHERE ${w})`).get(...p).n;
+  const byExt = Object.fromEntries(rows.map(r => [r.agent_ext, finish({ ...r, active_hours: hours.get(r.agent_ext) || 0 })]));
+  const prevDials = Object.fromEntries(prevRows.map(r => [r.agent_ext, r.dials || 0]));
+  return {
+    byExt, prevDials,
+    totals: finish({ ...combine(rows), ...team, active_hours: teamHours }),
+    prev: finish(combine(prevRows)),
+    trend: trend(range), hourly: hourly(range), sync: syncStats(),
+  };
+}
+
 export function overview(range) {
-  const { w, p } = where(range);
-  const rows = db.prepare(`SELECT agent_ext, ${totalsSql()} FROM calls WHERE ${w} GROUP BY agent_ext`).all(...p);
-  const prevRows = db.prepare(`SELECT agent_ext, ${totalsSql()} FROM calls WHERE ${where(range, null, true).w} GROUP BY agent_ext`).all(...where(range, null, true).p);
-  const byExt = new Map(rows.map(r => [r.agent_ext, finish(r)]));
-  const prevByExt = new Map(prevRows.map(r => [r.agent_ext, finish(r)]));
+  const d = cached(`ov:${range.from}:${range.to}:${CONV()}`, { lo: range.prevFrom, hi: range.to, days: range.days }, () => overviewData(range));
   const agents = listAgents()
-    .filter(a => byExt.has(a.ext) || presence.has(a.ext) || a.active)
+    .filter(a => d.byExt[a.ext] || presence.has(a.ext) || a.active)
     .filter(a => !config.agentExtensions.length || config.agentExtensions.includes(a.ext))
-    .map(a => ({ ext: a.ext, name: a.name, presence: presenceFor(a.ext), ...(byExt.get(a.ext) || finish({})), prevDials: prevByExt.get(a.ext)?.dials || 0 }))
+    .map(a => ({ ext: a.ext, name: a.name, presence: presenceFor(a.ext), ...(d.byExt[a.ext] || finish({})), prevDials: d.prevDials[a.ext] || 0 }))
     .filter(a => a.calls > 0 || a.presence.state !== 'unknown' || config.agentExtensions.includes(a.ext));
-  return { range, totals: totals(range), prev: totals(range, null, true), trend: trend(range), hourly: hourly(range), agents, sync: syncStats(), conversationSeconds: CONV() };
+  return { range, totals: d.totals, prev: d.prev, trend: d.trend, hourly: d.hourly, agents, sync: d.sync, conversationSeconds: CONV() };
 }
 
 export function agentDetail(ext, range) {
   const agent = getAgent(ext);
   if (!agent) return null;
+  const d = cached(`ag:${ext}:${range.from}:${range.to}:${CONV()}`, { lo: range.prevFrom, hi: range.to, days: range.days }, () => agentData(ext, agent, range));
+  return { ...d, agent, presence: presenceFor(ext) };
+}
+
+function agentData(ext, agent, range) {
   const { w, p } = where(range, ext);
   const outcomes = db.prepare(`SELECT outcome, COUNT(*) n, SUM(talk_sec) talk FROM calls WHERE ${w} GROUP BY outcome`).all(...p);
   const buckets = db.prepare(`SELECT
@@ -144,7 +185,7 @@ export function agentDetail(ext, range) {
   const team = overview(range).agents.filter(a => a.dials > 0);
   const avg = (k) => team.length ? team.reduce((s, a) => s + a[k], 0) / team.length : 0;
   return {
-    range, agent, presence: presenceFor(ext), totals: totals(range, ext), prev: totals(range, ext, true),
+    range, totals: totals(range, ext), prev: prevTotals(range, ext),
     trend: trend(range, ext), hourly: hourly(range, ext), outcomes,
     talkBuckets: [
       { label: 'No answer', n: buckets.b_none || 0 }, { label: '< 30s', n: buckets.b_lt30 || 0 }, { label: '30–60s', n: buckets.b_30_60 || 0 },
@@ -159,6 +200,11 @@ export function agentDetail(ext, range) {
 const SORTS = { start: 'start_ms', talk: 'talk_sec', ring: 'ring_sec', number: 'number_e164', agent: 'agent_ext', outcome: 'outcome' };
 
 export function callList(qs, range) {
+  const key = [...qs.entries()].filter(([k]) => k !== 'from' && k !== 'to').sort().map(e => e.join('=')).join('&');
+  return cached(`cl:${range.from}:${range.to}:${CONV()}:${key}`, { lo: range.from, hi: range.to, days: range.days }, () => callListData(qs, range));
+}
+
+function callListData(qs, range) {
   const conds = ['local_date BETWEEN ? AND ?']; const p = [range.from, range.to];
   if (qs.get('agent')) { conds.push('agent_ext = ?'); p.push(qs.get('agent')); }
   if (qs.get('direction')) { conds.push('direction = ?'); p.push(qs.get('direction')); }

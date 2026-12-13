@@ -6,6 +6,7 @@
 import { config } from './config.js';
 import { db, getCall, listAgents, getAgent } from './db.js';
 import { bus } from './bus.js';
+import { cached } from './cache.js';
 import { log, warn, sleep, todayLocal, fmtDur } from './util.js';
 
 const A = config.ai;
@@ -347,6 +348,11 @@ export async function startAiWorker() {
 
 // ---------------------------------------------------------------- aggregation (coaching page + report input)
 export function coachingStats({ from, to, agent }) {
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+  return cached(`co:${from}:${to}:${agent || ''}`, { lo: from, hi: to, days }, () => coachingData({ from, to, agent }));
+}
+
+function coachingData({ from, to, agent }) {
   const p = [from, to]; let w = 'a.local_date BETWEEN ? AND ?';
   if (agent) { w += ' AND a.agent_ext=?'; p.push(String(agent)); }
   const rows = db.prepare(`SELECT a.*, c.talk_sec, c.start_ms, c.number_e164, c.contact_name FROM call_analysis a JOIN calls c ON c.id=a.call_id WHERE ${w} AND a.status='done'`).all(...p);
