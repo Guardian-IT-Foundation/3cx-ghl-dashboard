@@ -1,0 +1,7 @@
+.git
+.github
+data
+.env
+*.db
+node_modules
+deploy/proxmox

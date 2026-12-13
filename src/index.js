@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, configWarnings } from './config.js';
 import { db } from './db.js';
+import { ensureInitialAdmin, bridgeSecret, listUsers } from './auth.js';
 import { startServer } from './server.js';
 import { startGhlWorker } from './ghl.js';
 import { startAiWorker } from './ai.js';
@@ -14,6 +15,16 @@ import { startThreeCx, applySnapshot } from './threecx.js';
 import { log, warn, localParts } from './util.js';
 
 for (const w of configWarnings()) warn('config', w);
+
+// Demo mode on an empty database: load the sample data automatically.
+if (config.demoMode && !db.prepare('SELECT 1 FROM calls LIMIT 1').get()) {
+  log('demo', 'Empty database — loading demo data (takes a few seconds)…');
+  await import('../scripts/seed-demo.js');
+}
+const created = ensureInitialAdmin();
+if (created) log('auth', `Created admin login "${created}" from ADMIN_PASSWORD`);
+if (!listUsers().some(u => u.role === 'admin') && !config.dashboardUsers && !config.demoMode) warn('auth', 'No admin login yet — set ADMIN_PASSWORD (10+ characters) and restart.');
+log('3cx', `Bridge key for the 3CX CRM template: ${bridgeSecret}`);
 
 startServer();
 startGhlWorker().catch(e => warn('ghl', 'worker crashed:', e.message));

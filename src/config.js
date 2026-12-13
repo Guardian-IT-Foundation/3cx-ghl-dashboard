@@ -108,9 +108,6 @@ export const config = {
 
 export function configWarnings() {
   const w = [];
-  if (!config.dashboardUsers) w.push('DASHBOARD_USERS is empty — nobody can log in (demo mode allows demo/demo).');
-  if (!config.sessionSecret) w.push('SESSION_SECRET is empty — a random one is used and sessions reset on restart.');
-  if (!config.bridgeSecret) w.push('BRIDGE_SECRET is empty — the 3CX journaling endpoint is unprotected.');
   if (!config.threecx.fqdn || !config.threecx.clientId) w.push('THREECX_* not set — live presence and call-log sync are off.');
   if (!config.ghl.token || !config.ghl.locationId) w.push('GHL_PRIVATE_TOKEN / GHL_LOCATION_ID not set — calls are stored but not pushed to GHL.');
   return w;

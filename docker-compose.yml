@@ -1,0 +1,88 @@
+# 3CX → GoHighLevel Sales Dashboard — complete stack for Portainer
+#
+# Portainer: Stacks → Add stack → Repository → this repo, compose path "docker-compose.yml",
+# then fill in the variables below under "Environment variables". That's the whole install.
+#
+# Required:   DOMAIN           e.g. calls.yourdomain.com   (or the server's IP to test before DNS is ready)
+#             ACME_EMAIL       email for Let's Encrypt certificate notices
+#             ADMIN_PASSWORD   first admin login password (10+ characters); username is "admin"
+# Optional:   GHL_PRIVATE_TOKEN, GHL_LOCATION_ID, THREECX_FQDN, THREECX_CLIENT_ID, THREECX_CLIENT_SECRET,
+#             AI_API_KEY, AI_COMPANY_CONTEXT, TIMEZONE, DEMO_MODE=true (sample data), APP_VERSION
+
+services:
+  app:
+    image: ghcr.io/guardian-it-foundation/3cx-ghl-dashboard:${APP_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://${DOMAIN}
+      TIMEZONE: ${TIMEZONE:-America/New_York}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      DEMO_MODE: ${DEMO_MODE:-false}
+      GHL_PRIVATE_TOKEN: ${GHL_PRIVATE_TOKEN:-}
+      GHL_LOCATION_ID: ${GHL_LOCATION_ID:-}
+      THREECX_FQDN: ${THREECX_FQDN:-}
+      THREECX_CLIENT_ID: ${THREECX_CLIENT_ID:-}
+      THREECX_CLIENT_SECRET: ${THREECX_CLIENT_SECRET:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_COMPANY_CONTEXT: ${AI_COMPANY_CONTEXT:-}
+    volumes:
+      - app-data:/data            # database, generated secrets and nightly backups
+    networks: [web]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.calls.rule=Host(`${DOMAIN}`)
+      - traefik.http.routers.calls.entrypoints=websecure
+      - traefik.http.routers.calls.tls.certresolver=le
+      - traefik.http.services.calls.loadbalancer.server.port=8080
+
+  # HTTPS + free auto-renewing Let's Encrypt certificate
+  traefik:
+    image: traefik:v3.7
+    restart: unless-stopped
+    depends_on: [socket-proxy]
+    command:
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
+      - --providers.docker.endpoint=tcp://socket-proxy:2375
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=calls_web
+      - --log.level=INFO
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - certs:/letsencrypt
+    networks: [web, socket]
+    security_opt: ["no-new-privileges:true"]
+
+  # Read-only, filtered Docker API access for Traefik
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      NETWORKS: 1
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [socket]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  app-data:
+  certs:
+
+networks:
+  web:
+    name: calls_web
+  socket:
+    internal: true

@@ -6,7 +6,16 @@ import crypto from 'node:crypto';
 import { config } from './config.js';
 import { db, kv } from './db.js';
 
-const secret = config.sessionSecret || crypto.randomBytes(32).toString('hex');
+// Secrets: use the .env / Portainer value if given, otherwise generate once and keep it in the database,
+// so sessions and the 3CX bridge key survive restarts with zero configuration.
+function persistedSecret(envValue, key) {
+  if (envValue) return envValue;
+  let v = kv.get(key);
+  if (!v) { v = crypto.randomBytes(32).toString('hex'); kv.set(key, v); }
+  return v;
+}
+const secret = persistedSecret(config.sessionSecret, 'session_secret');
+export const bridgeSecret = persistedSecret(config.bridgeSecret, 'bridge_secret');
 export const ROLES = ['admin', 'manager', 'agent'];
 
 db.exec(`CREATE TABLE IF NOT EXISTS users (
@@ -71,6 +80,17 @@ export function saveUser({ username, name, role, ext, password, start_date, acti
   }
   return listUsers().find(u => u.username === username);
 }
+/** First start: create the admin login from ADMIN_USER / ADMIN_PASSWORD (only if no admin exists yet). */
+export function ensureInitialAdmin() {
+  const user = (process.env.ADMIN_USER || 'admin').trim().toLowerCase();
+  const pw = process.env.ADMIN_PASSWORD || '';
+  if (db.prepare("SELECT 1 FROM users WHERE role='admin' AND active=1 LIMIT 1").get()) return null;
+  if (!pw) return null;
+  if (pw.length < 10) { console.warn('[auth] ADMIN_PASSWORD must be at least 10 characters — admin not created'); return null; }
+  saveUser({ username: user, name: 'Administrator', role: 'admin', password: pw });
+  return user;
+}
+
 export function deleteUser(username) { db.prepare('DELETE FROM users WHERE username=?').run(String(username)); }
 
 // ---- login & sessions ----
@@ -131,8 +151,7 @@ export function cookieHeader(value, maxAgeSec) {
 }
 
 export function checkBridgeKey(url, req) {
-  if (!config.bridgeSecret) return true;
   const k = url.searchParams.get('key') || req.headers['x-bridge-key'] || '';
-  const a = Buffer.from(String(k)), b = Buffer.from(config.bridgeSecret);
+  const a = Buffer.from(String(k)), b = Buffer.from(bridgeSecret);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }

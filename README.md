@@ -7,6 +7,48 @@ Logs every outbound (and inbound) 3CX call into GoHighLevel without the GHL dial
 - **Lean and secure.** About 2,000 lines of server code in total, with strict security headers, protection against cross-site requests, and signed sessions (see Security).
 - **Live.** New calls and agent status changes are pushed to open dashboards (Server-Sent Events), usually in well under a second. Live timers tick every second.
 
+## Quick start (Docker + Portainer)
+
+Everything runs as **one Portainer stack**: the app plus Traefik for HTTPS. There are no config files to edit; you fill in a short form in Portainer.
+
+**1. On a Debian 13 server: install Docker and Portainer**
+```bash
+curl -fsSL https://get.docker.com | sudo sh
+sudo docker volume create portainer_data
+sudo docker run -d --name portainer --restart=always -p 9443:9443 \
+  -v /var/run/docker.sock:/var/run/docker.sock -v portainer_data:/data portainer/portainer-ce:lts
+```
+Open `https://<server-ip>:9443` (accept the certificate warning) and create your Portainer admin user within 5 minutes.
+
+**2. Create one GitHub token.** On GitHub, go to **Settings → Developer settings → Personal access tokens → Tokens (classic)** and create a token with the **`repo`** and **`read:packages`** scopes. Portainer uses it to read this private repo and pull the app image.
+
+**3. In Portainer, add the image registry:** go to **Registries → Add registry → Custom registry**. Enter URL `ghcr.io`, turn on authentication, and enter your GitHub username plus the token.
+
+**4. Deploy the stack:** go to **Stacks → Add stack**, name it `calls`, and choose **Repository**:
+- Repository URL: `https://github.com/Guardian-IT-Foundation/3cx-ghl-dashboard`
+- Repository reference: `refs/heads/main` · Compose path: `docker-compose.yml`
+- Authentication: on, with your GitHub username and token
+- **Environment variables:**
+
+| Name | Value |
+|---|---|
+| `DOMAIN` | `calls.yourdomain.com`, or the server IP to test before DNS is ready |
+| `ACME_EMAIL` | your email (for Let's Encrypt) |
+| `ADMIN_PASSWORD` | your dashboard admin password (10+ characters); the username is `admin` |
+| `GHL_PRIVATE_TOKEN`, `GHL_LOCATION_ID` | from GHL → Settings → Private Integrations (optional at first) |
+| `THREECX_FQDN`, `THREECX_CLIENT_ID`, `THREECX_CLIENT_SECRET` | from 3CX → Integrations → API (optional at first) |
+| `DEMO_MODE` | `true` to try it with sample data (login `demo` / `demo`) |
+
+Click **Deploy the stack**.
+
+**5. Router and DNS.** Point an A record for `DOMAIN` at your public IP, and forward **TCP 80 and 443** to the server. On a UniFi UDM, that's under Settings → Policy Engine → Port Forwarding. The certificate is issued automatically within about a minute.
+
+**6. Connect 3CX.** In Portainer, open **Containers → calls-app-1 → Logs** and copy the line `Bridge key for the 3CX CRM template: …`. In 3CX, upload `3cx-template/GHL-Call-Bridge.xml` under **Admin → Integrations → CRM**, and set the Bridge URL to `https://DOMAIN` and the Bridge key to that value.
+
+**Updating:** in the stack, click **Pull and redeploy** (turn on "Re-pull image"). GitHub builds a fresh image automatically on every change. Your data stays in the `app-data` volume.
+
+> Need several companies on one server, or a ready-made Proxmox VM? See [`deploy/DEPLOY.md`](deploy/DEPLOY.md).
+
 ## How the data flows
 
 ```
@@ -24,9 +66,8 @@ What lands in GHL for each call with an external number:
 3. A note with the agent, number, time, ring and talk time, queue, recording link, the 3CX AI summary or transcript (if 3CX AI is on), and a link back to the call in the dashboard. Notes are attributed to the agent's GHL user, matched by email or name, or through `GHL_AGENT_USER_MAP`.
 4. Optional custom fields: last call time, agent, outcome, and total calls.
 
-## Setup
+## Manual setup (without Portainer)
 
-> **Production / multi-tenant:** see [`deploy/DEPLOY.md`](deploy/DEPLOY.md) for Debian 13 + Docker + Portainer + Traefik, including a one-command Proxmox VM builder (`deploy/proxmox/create-vm.sh`).
 
 ### 1. Server
 Any always-on Linux host with Node 22.13+ or Docker. A small VPS is plenty. Use HTTPS, because 3CX has to reach it over the internet.
