@@ -133,17 +133,21 @@ function presenceFor(ext) {
   return p ? { state: p.state, since: p.since, number: p.number || '', name: p.name || '' } : { state: 'unknown' };
 }
 
-// Inbound calls from outside numbers, counted once per caller call across the whole team:
-// a call that rings several agents (ring group / queue) creates one leg per agent, so legs from the
-// same number within 2 minutes are merged. Answered if any agent picked up.
+// Inbound calls from outside numbers, counted once per caller call across the whole team.
+// One caller = one call, even when it rings several agents (ring group / queue legs). Legs are the
+// same call when 3CX gives them the same call ID, or when a leg starts before that call has ended
+// (a long queue wait stays one call). Dialing back after hanging up is a new call.
 function inboundTeam(from, to) {
-  const rows = db.prepare(`SELECT number_e164 n, start_ms s, answered a, talk_sec t FROM calls INDEXED BY idx_calls_agg2
+  const rows = db.prepare(`SELECT number_e164 n, threecx_call_id cid, start_ms s, end_ms e, ring_sec r, talk_sec t, total_sec tot, answered a FROM calls
     WHERE local_date BETWEEN ? AND ? AND direction='inbound' ORDER BY number_e164, start_ms`).all(from, to);
+  const legEnd = (x) => x.e || x.s + 1000 * (x.tot || (x.r + x.t) || 30);
   let calls = 0, answered = 0, talk = 0, cur = null;
   const close = () => { if (cur) { calls++; if (cur.a) answered++; talk += cur.t; } };
   for (const r of rows) {
-    if (cur && r.n && r.n === cur.n && r.s - cur.last <= 120000) { cur.a ||= r.a; cur.t += r.t; cur.last = r.s; continue; }
-    close(); cur = { n: r.n, a: r.a, t: r.t, last: r.s };
+    const same = cur && r.n === cur.n && ((r.cid && cur.cids.has(r.cid)) || r.s <= cur.end + 5000)
+      && (r.n || r.s - cur.start <= 10000);          // blocked numbers: only merge legs that start together
+    if (same) { cur.a ||= r.a; cur.t += r.t; cur.end = Math.max(cur.end, legEnd(r)); if (r.cid) cur.cids.add(r.cid); continue; }
+    close(); cur = { n: r.n, a: r.a, t: r.t, start: r.s, end: legEnd(r), cids: new Set(r.cid ? [r.cid] : []) };
   }
   close();
   return { calls, answered, missed: calls - answered, answerRate: calls ? answered / calls : 0, talkSec: talk };

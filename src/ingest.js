@@ -99,6 +99,8 @@ export function ingestCallLogRow(row, agentExts) {
   const answered = String(first(r, 'answered')).toLowerCase() === 'true' || talkSec > 0;
   const cls = classify('', direction, answered ? Math.max(1, talkSec) : 0);
   const callId = String(first(r, 'callid', 'mainCallRowId'.toLowerCase(), 'segmentid'));
+  // ID shared by every leg of one caller's call (ring group / queue / transfers), used to count each caller once.
+  const groupId = String(first(r, 'maincallhistoryid', 'callhistoryid', 'maincallrowid', 'callid') || callId);
 
   if (direction === 'inbound') {
     const nm = String(first(r, 'destinationdisplayname', 'dstdisplayname')).split(' ');
@@ -111,7 +113,7 @@ export function ingestCallLogRow(row, agentExts) {
   const { call, inserted } = saveCall({
     dedupe_key: `x:${callId}:${agentExt}:${Math.round(startMs / 1000)}`,
     source: 'xapi',
-    threecx_call_id: callId,
+    threecx_call_id: groupId,
     agent_ext: agentExt,
     ...cls,
     call_type: '',
