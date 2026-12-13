@@ -23,7 +23,7 @@ import { bus } from './bus.js';
 import { invalidate } from './cache.js';
 import { serveRecording } from './recordings.js';
 import { setVoicemail } from './voicemail.js';
-import { db, getCall } from './db.js';
+import { db, getCall, listAgents } from './db.js';
 import { normalizePhone, log, warn } from './util.js';
 
 const PUBLIC = path.join(config.root, 'public');
@@ -260,6 +260,12 @@ export function createServer() {
           return send(req, res, 200, { configured: true, pipelines, users: users.map(u => ({ id: u.id, name: u.name, email: u.email })) });
         }
         if (p === '/api/admin/status') return send(req, res, 200, { jobs: jobStats() });
+        if (p === '/api/admin/agents' && !post) return send(req, res, 200, listAgents().map(a => ({ ext: a.ext, name: a.name, email: a.email, ghl_user_id: a.ghl_user_id || '', outbound_cid: a.outbound_cid || '', mapped_by_env: Boolean(config.ghl.agentUserMap[a.ext]) })));
+        if (post && (m = /^\/api\/admin\/agents\/([\w-]{1,20})$/.exec(p))) {
+          const b = await body();
+          db.prepare('UPDATE agents SET ghl_user_id=? WHERE ext=?').run(String(b.ghl_user_id || '').slice(0, 60), m[1]);
+          return send(req, res, 200, { ok: true });
+        }
         return send(req, res, 404, { error: 'not found' });
       }
       if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, url);
