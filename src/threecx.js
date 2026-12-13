@@ -12,29 +12,37 @@ const base = () => `https://${T.fqdn}`;
 
 // ---- token -------------------------------------------------------------------
 let token = { value: '', exp: 0 };
+let tokenPending = null;
 export async function threecxToken() { return getToken(); }
+// One shared login: 3CX keeps only the newest token valid, so parallel logins would cancel each other.
 async function getToken() {
   if (token.value && Date.now() < token.exp - 60000) return token.value;
-  const res = await fetch(`${base()}/connect/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ client_id: T.clientId, client_secret: T.clientSecret, grant_type: 'client_credentials' }),
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!res.ok) throw new Error(`3CX token request failed: ${res.status} ${await res.text()}`);
-  const d = await res.json();
-  token = { value: d.access_token, exp: Date.now() + (d.expires_in || 3600) * 1000 };
-  return token.value;
+  if (tokenPending) return tokenPending;
+  tokenPending = (async () => {
+    try {
+      const res = await fetch(`${base()}/connect/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ client_id: T.clientId, client_secret: T.clientSecret, grant_type: 'client_credentials' }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) throw new Error(`3CX token request failed: ${res.status} ${await res.text()}`);
+      const d = await res.json();
+      token = { value: d.access_token, exp: Date.now() + (d.expires_in || 3600) * 1000 };
+      return token.value;
+    } finally { tokenPending = null; }
+  })();
+  return tokenPending;
 }
 
-async function api(path, body) {
+async function api(path, body, retried = false) {
   const res = await fetch(base() + path, {
     method: body ? 'POST' : 'GET',
     headers: { Authorization: `Bearer ${await getToken()}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(body ? 20000 : 60000),
   });
-  if (res.status === 401) { token.value = ''; }
+  if (res.status === 401) { token.value = ''; if (!retried) return api(path, body, true); } // token replaced/expired: log in again once
   if (!res.ok) throw Object.assign(new Error(`3CX ${body ? 'POST' : 'GET'} ${path.slice(0, 120)} → ${res.status} ${(await res.text()).slice(0, 200)}`), { status: res.status });
   const t = await res.text();
   return t ? JSON.parse(t) : {};
