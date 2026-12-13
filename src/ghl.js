@@ -190,6 +190,12 @@ export async function startGhlWorker() {
   if (running) return;
   running = true;
   if (!ghlConfigured()) { log('ghl', 'GHL sync disabled or not configured — calls are stored locally only.'); return; }
+  // Catch up: call-log calls from the last 24 hours that were held back while history pushing was off.
+  if (process.env.XAPI_PUSH_TO_GHL !== 'false') {
+    const n = db.prepare(`UPDATE calls SET ghl_status='pending', ghl_error='', ghl_next_attempt_ms=0
+      WHERE ghl_status='skipped' AND source='xapi' AND number_e164 <> '' AND start_ms > ? AND ghl_error LIKE 'Recovered from 3CX call log%'`).run(Date.now() - 86400000).changes;
+    if (n) log('ghl', `Queued ${n} call(s) from the 3CX call log (last 24 hours) for GHL`);
+  }
   log('ghl', `Sync worker started for location ${G.locationId}`);
   bus.on('call', (e) => { if (e.inserted) kickSync(); });
   bus.on('transcript', (e) => pushTranscript(e.call_id).catch(err => warn('ghl', `Transcript note for call #${e.call_id}: ${err.message}`)));

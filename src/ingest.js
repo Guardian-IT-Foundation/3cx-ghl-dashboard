@@ -124,8 +124,9 @@ export function ingestCallLogRow(row, agentExts) {
     talk_sec: cls.answered ? talkSec : 0,
     total_sec: ringSec + talkSec,
     recording_url: first(r, 'recordingurl'),
-    // Calls recovered from the call log are stored for reporting; set XAPI_PUSH_TO_GHL=true to also push them.
-    ghl_status: process.env.XAPI_PUSH_TO_GHL === 'true' ? undefined : 'skipped',
+    // Calls found in the 3CX call log are pushed to GHL too (the only source until the CRM template is set up).
+    // A call 3CX also journals later merges into the same row, so it is never posted twice. XAPI_PUSH_TO_GHL=false turns this off.
+    ghl_status: process.env.XAPI_PUSH_TO_GHL === 'false' ? 'skipped' : undefined,
     raw: JSON.stringify(row).slice(0, 20000),
   });
   if (inserted) bus.emit('call', { id: call.id, agent_ext: call.agent_ext, inserted });

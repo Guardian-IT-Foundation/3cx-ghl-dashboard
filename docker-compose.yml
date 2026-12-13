@@ -8,7 +8,7 @@
 #             ADMIN_PASSWORD   first admin login password (10+ characters); username is "admin"
 # Optional:   GHL_PRIVATE_TOKEN, GHL_LOCATION_ID, THREECX_FQDN, THREECX_CLIENT_ID, THREECX_CLIENT_SECRET,
 #             AI_API_KEY, AI_COMPANY_CONTEXT, TIMEZONE, DEMO_MODE=true (sample data), APP_VERSION
-#             XAPI_PUSH_TO_GHL=true  also push calls recovered from the 3CX call log to GHL
+#             XAPI_PUSH_TO_GHL=false  stop pushing calls found in the 3CX call log to GHL (on by default)
 # Transcription (free, runs in the bundled "speaches" container; on by default):
 #             STT_ENABLED=false to turn off, STT_MODEL to change the Whisper model,
 #             STT_BASE_URL to point at a GPU server instead (e.g. http://192.168.x.x:8000/v1)
@@ -43,7 +43,7 @@ services:
       STT_API_KEY: ${STT_API_KEY:-}
       STT_MODEL: ${STT_MODEL:-Systran/faster-distil-whisper-small.en}
       STT_LANGUAGE: ${STT_LANGUAGE:-en}
-      XAPI_PUSH_TO_GHL: ${XAPI_PUSH_TO_GHL:-false}
+      XAPI_PUSH_TO_GHL: ${XAPI_PUSH_TO_GHL:-true}
     volumes:
       - app-data:/data            # database, generated secrets and nightly backups
     networks: [web, ai]
