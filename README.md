@@ -161,3 +161,14 @@ The stack includes **Speaches** (open-source Whisper server), so recorded calls 
 - **Where transcripts show up:** in the call drawer on the dashboard, and as a "Call transcript" note on the GHL contact.
 - **Faster/more accurate:** run Speaches on a GPU machine (`ghcr.io/speaches-ai/speaches:latest-cuda`) and set `STT_BASE_URL=http://<gpu-host>:8000/v1`. With a GPU you can use `STT_MODEL=Systran/faster-whisper-large-v3`.
 - **AI coaching without Claude:** set `AI_PROVIDER=openai`, `AI_BASE_URL=http://<ollama-host>:11434/v1`, `AI_MODEL=<model>`. Without any AI configured, calls are still transcribed.
+
+## Voicemail tracking
+
+Outbound calls where the agent left a voicemail show as **Voicemail** instead of **Connected**, and don't count as connects or conversations, so connect rate reflects real people. Each call is tagged from the best evidence available, strongest first:
+
+1. **Manual:** a manager or the agent clicks "Mark as Voicemail" / "Mark as Connected" on the call.
+2. **Agent outcome:** the agent's "Left voicemail" tap (or any human outcome, which marks it Connected).
+3. **AI review:** if AI coaching is on, its call-type label.
+4. **Transcript:** a voicemail greeting ("leave a message", "after the tone"…) followed by the agent speaking a message.
+
+Reaching a voicemail box without leaving a message stays **Connected**. Automatic tagging needs a transcript (recordings + transcription, or 3CX's own transcription).

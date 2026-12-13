@@ -36,7 +36,9 @@ const fmt = {
   initials: (n) => String(n || '?').split(' ').map(x => x[0]).join('').slice(0, 2).toUpperCase(),
 };
 const safeUrl = (u) => /^https?:\/\//i.test(u || '') ? u : '';
-const OUTCOME = { connected: 'Connected', no_answer: 'No answer', answered: 'Answered (in)', missed: 'Missed (in)' };
+const OUTCOME = { connected: 'Connected', voicemail: 'Voicemail', no_answer: 'No answer', answered: 'Answered (in)', missed: 'Missed (in)' };
+const outcomeOf = (c) => (c.vm ? 'voicemail' : c.outcome);
+const VM_SRC = { auto: 'detected from the transcript', ai: 'detected by AI review', agent: 'marked by the agent', manual: 'set manually' };
 const STATE = { talking: 'On a call', dialing: 'Dialing', ringing: 'Ringing', idle: 'Available', busy: 'Busy', offline: 'Offline', unknown: 'No live data' };
 const ICON = {
   talking: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></svg>',
@@ -343,7 +345,7 @@ async function viewTeam(main, r, quiet) {
   const maxDials = Math.max(1, ...agents.map(a => a.dials));
   const failed = d.sync.failed || 0, pending = d.sync.pending || 0;
   const cols = [
-    ['name', 'Agent'], ['presence', 'Now', true], ['dials', 'Dials'], ['connects', 'Connects'], ['connectRate', 'Connect %'], ['conversations', `Conv. ≥${d.conversationSeconds}s`],
+    ['name', 'Agent'], ['presence', 'Now', true], ['dials', 'Dials'], ['connects', 'Connects'], ['connectRate', 'Connect %'], ['conversations', `Conv. ≥${d.conversationSeconds}s`], ['voicemails', 'Voicemails'],
     ['talkSec', 'Talk time'], ['avgTalkSec', 'Avg talk'], ['dialsPerHour', 'Dials / hr'], ['inbound', 'Inbound'], ['lastMs', 'Last call'],
   ];
   main.innerHTML = `
@@ -354,6 +356,7 @@ async function viewTeam(main, r, quiet) {
       ${kpi('Connects', fmt.n(t.connects), `${delta(t.connects, p.connects)}`, `/calls?outcome=connected`)}
       ${kpi('Connect rate', fmt.pct(t.connectRate), delta(t.connectRate, p.connectRate, { pct: true }), `/calls?direction=outbound`)}
       ${kpi('Conversations', fmt.n(t.conversations), `${delta(t.conversations, p.conversations)} <span>≥ ${d.conversationSeconds}s talk</span>`, `/calls?outcome=conversation`)}
+      ${kpi('Voicemails left', fmt.n(t.voicemails), `${delta(t.voicemails, p.voicemails)} <span>${fmt.pct(t.voicemailRate)} of dials</span>`, `/calls?outcome=voicemail`)}
       ${kpi('Talk time', fmt.dur(t.talkSec), `${delta(t.talkSec, p.talkSec)} <span>avg ${fmt.dur(t.avgTalkSec)}</span>`, `/calls?sort=talk`)}
       ${kpi('Inbound', fmt.n(t.inbound), `<span>${fmt.n(t.missed)} missed</span>`, `/calls?direction=inbound`)}
       ${kpi('GHL sync', failed ? `${fmt.n(failed)} failed` : pending ? `${fmt.n(pending)} queued` : 'Healthy', `<span>${fmt.n(d.sync.synced || 0)} synced in last 7 days</span>`, failed ? `/calls?ghl=failed` : pending ? `/calls?ghl=pending` : `/calls`)}
@@ -387,6 +390,7 @@ async function viewTeam(main, r, quiet) {
           <td class="r num">${fmt.n(a.connects)}</td>
           <td class="r"><div class="bar-cell"><span class="num">${fmt.pct(a.connectRate)}</span><span class="minibar s2"><i style="width:${Math.min(100, a.connectRate * 100 / 0.5)}%"></i></span></div></td>
           <td class="r num">${fmt.n(a.conversations)}</td>
+          <td class="r num">${fmt.n(a.voicemails)}</td>
           <td class="r num">${fmt.dur(a.talkSec)}</td>
           <td class="r num">${fmt.dur(a.avgTalkSec)}</td>
           <td class="r num">${a.dialsPerHour ? a.dialsPerHour.toFixed(1) : '—'}</td>
@@ -428,6 +432,7 @@ async function viewAgent(main, r, ext, quiet) {
       ${kpi('Connects', fmt.n(t.connects), `${delta(t.connects, p.connects)}`, '')}
       ${kpi('Connect rate', fmt.pct(t.connectRate), `${delta(t.connectRate, p.connectRate, { pct: true })} ${vs(t.connectRate, avg.connectRate, fmt.pct)}`, '')}
       ${kpi('Conversations', fmt.n(t.conversations), `${delta(t.conversations, p.conversations)} ${vs(t.conversations, avg.conversations)}`, '')}
+      ${kpi('Voicemails left', fmt.n(t.voicemails), `${delta(t.voicemails, p.voicemails)} <span>${fmt.pct(t.voicemailRate)} of dials</span>`, '')}
       ${kpi('Talk time', fmt.dur(t.talkSec), `${delta(t.talkSec, p.talkSec)} ${vs(t.talkSec, avg.talkSec, fmt.dur)}`, '')}
       ${kpi('Avg talk', fmt.dur(t.avgTalkSec), `${vs(t.avgTalkSec, avg.avgTalkSec, fmt.dur)}`, '')}
       ${kpi('Dials / active hr', t.dialsPerHour ? t.dialsPerHour.toFixed(1) : '—', `<span>${t.activeHours} active hours</span>`, '')}
@@ -470,7 +475,7 @@ function setTableFilter(tkey, r, ext, f) {
 
 async function viewCalls(main, r, quiet) {
   const tkey = 'calls';
-  const fromUrl = Object.fromEntries([...r.q.entries()].filter(([k]) => ['direction', 'outcome', 'hour', 'ghl', 'number', 'agent', 'q', 'sort'].includes(k)));
+  const fromUrl = Object.fromEntries([...r.q.entries()].filter(([k]) => ['direction', 'outcome', 'hour', 'ghl', 'rec', 'number', 'agent', 'q', 'sort'].includes(k)));
   if (!quiet) S.table[tkey] = { ...fromUrl };
   if (!quiet || !$('#calls')) {
     main.innerHTML = `<h1>All calls</h1><div class="sub">${esc(rangeLabel(r))}</div>
@@ -482,7 +487,7 @@ async function viewCalls(main, r, quiet) {
 async function renderCallsTable(el, r, tkey, fixed = {}, showAgent = !fixed.agent) {
   const st = (S.table[tkey] ||= {});
   const q = new URLSearchParams({ from: r.from, to: r.to, limit: 50, offset: st.offset || 0, sort: st.sort || 'start', dir: st.dir || 'desc', ...fixed });
-  for (const k of ['direction', 'outcome', 'hour', 'ghl', 'number', 'agent', 'q']) if (st[k] !== undefined && st[k] !== '' && !fixed[k]) q.set(k, st[k]);
+  for (const k of ['direction', 'outcome', 'hour', 'ghl', 'rec', 'number', 'agent', 'q']) if (st[k] !== undefined && st[k] !== '' && !fixed[k]) q.set(k, st[k]);
   const [d, agents] = await Promise.all([api(`/api/calls?${q}`), showAgent ? api(`/api/overview?${rangeQS(r)}`).then(o => o.agents) : Promise.resolve([])]);
   const chips = [];
   if (st.hour !== undefined && st.hour !== '') chips.push(['hour', `Hour: ${((+st.hour + 11) % 12) + 1}${+st.hour < 12 ? 'am' : 'pm'}`]);
@@ -493,8 +498,9 @@ async function renderCallsTable(el, r, tkey, fixed = {}, showAgent = !fixed.agen
     <div class="tablefilters">
       ${showAgent ? `<select data-f="agent"><option value="">All agents</option>${agents.map(a => `<option value="${esc(a.ext)}" ${st.agent === a.ext ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>` : ''}
       <select data-f="direction"><option value="">In + out</option><option value="outbound" ${st.direction === 'outbound' ? 'selected' : ''}>Outbound</option><option value="inbound" ${st.direction === 'inbound' ? 'selected' : ''}>Inbound</option></select>
-      <select data-f="outcome"><option value="">Any outcome</option>${[['connected', 'Connected'], ['no_answer', 'No answer'], ['conversation', 'Conversations'], ['answered', 'Answered (in)'], ['missed', 'Missed (in)']].map(([v, l]) => `<option value="${v}" ${st.outcome === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select data-f="outcome"><option value="">Any outcome</option>${[['connected', 'Connected'], ['voicemail', 'Voicemail'], ['no_answer', 'No answer'], ['conversation', 'Conversations'], ['answered', 'Answered (in)'], ['missed', 'Missed (in)']].map(([v, l]) => `<option value="${v}" ${st.outcome === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <select data-f="ghl"><option value="">Any GHL status</option>${[['synced', 'In GHL'], ['pending', 'Queued'], ['failed', 'Failed'], ['skipped', 'Not sent']].map(([v, l]) => `<option value="${v}" ${st.ghl === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select data-f="rec"><option value="">Any recording</option><option value="1" ${st.rec === '1' ? 'selected' : ''}>Has recording</option><option value="0" ${st.rec === '0' ? 'selected' : ''}>No recording</option></select>
       <input data-f="q" type="search" placeholder="Search number or name" value="${esc(st.q || '')}">
       ${chips.map(([k, l]) => `<span class="chip">${esc(l)} <button data-clear="${k}" aria-label="Remove filter">✕</button></span>`).join('')}
       <span class="spacer"></span>
@@ -506,7 +512,7 @@ async function renderCallsTable(el, r, tkey, fixed = {}, showAgent = !fixed.agen
         <td class="num">${fmt.dt(c.start_ms)}</td>
         ${showAgent ? `<td>${esc(c.agent_name)}</td>` : ''}
         <td class="tiny">${c.direction === 'outbound' ? 'Out' : 'In'}</td>
-        <td>${esc(OUTCOME[c.outcome] || c.outcome)}</td>
+        <td>${c.vm ? '<span class="pill vm">Voicemail</span>' : esc(OUTCOME[c.outcome] || c.outcome)}</td>
         <td class="num">${fmt.phone(c.number_e164)}</td>
         <td>${esc(c.contact_name || '')}</td>
         <td class="r num">${c.ring_sec ? c.ring_sec + 's' : '—'}</td>
@@ -675,7 +681,7 @@ function aiSection(c) {
     <div class="section-t">Key moments</div>${(d.key_moments || []).map(m => `<div class="moment ${m.impact}"><span class="num tiny">${m.at_percent}%</span><div>“${esc(m.quote)}”<div class="tiny">${esc(m.why)}</div></div></div>`).join('')}
     ${d.buying_signals?.length ? `<div class="section-t">Buying signals</div>${d.buying_signals.map(b => `<p>“${esc(b.quote)}” <span class="tiny">— ${esc(b.meaning)}</span></p>`).join('')}` : ''}
     <div class="section-t">Skills</div>${skillBars(scores)}
-    ${c.transcription ? `<details style="margin-top:12px"><summary class="tiny">Transcript</summary><div class="box" style="max-height:320px;overflow:auto">${esc(c.transcription)}</div></details>` : ''}`;
+    ${c.transcription ? `<details style="margin-top:12px"${segs(c).length ? ' open' : ''}><summary class="tiny">Transcript</summary>${transcriptHtml(c)}</details>` : ''}`;
 }
 function bindAiSection(c, id) {
   const d = c.analysis?.data;
@@ -720,12 +726,17 @@ async function openDrawer(id, quiet = false) {
       <span class="spacer"></span><button class="btn small" id="dclose" aria-label="Close">✕</button>
     </div>
     ${(c.recording_id || c.recording_file || c.recording_url) ? `<div class="rec">
-      <audio controls preload="none" src="/api/calls/${c.id}/recording" id="daudio"></audio>
+      <audio controls preload="metadata" src="/api/calls/${c.id}/recording" id="daudio"></audio>
       <div class="rec-row tiny"><span id="drecmsg">Call recording</span><span class="spacer"></span>
+        <button class="btn small" data-skip="-10" title="Back 10 seconds" aria-label="Back 10 seconds">↺ 10</button><button class="btn small" data-skip="10" title="Forward 10 seconds" aria-label="Forward 10 seconds">10 ↻</button>
+        <span class="sep"></span>
         <button class="btn small" data-rate="1">1×</button><button class="btn small" data-rate="1.5">1.5×</button><button class="btn small" data-rate="2">2×</button>
         <a class="btn small" href="/api/calls/${c.id}/recording" download="call-${c.id}">Download</a></div></div>` : ''}
     <dl class="kv">
-      <dt>Outcome</dt><dd><b>${esc(OUTCOME[c.outcome] || c.outcome)}</b>${c.conversation ? ' · conversation' : ''}</dd>
+      <dt>Outcome</dt><dd><b>${esc(OUTCOME[outcomeOf(c)] || c.outcome)}</b>${c.conversation ? ' · conversation' : ''}
+        ${c.vm ? `<span class="tiny"> · ${esc(VM_SRC[c.vm_source] || '')}</span>` : ''}
+        ${c.direction === 'outbound' && c.answered ? `<div class="vm-fix tiny">${c.vm ? 'Wrong?' : 'Left a voicemail?'}
+          <button class="btn small" id="dvm" data-vm="${c.vm ? 0 : 1}">${c.vm ? 'Mark as Connected' : 'Mark as Voicemail'}</button></div>` : ''}</dd>
       <dt>Agent</dt><dd><a href="#/agent/${esc(c.agent_ext)}" id="dagent">${esc(c.agent?.name || 'Ext ' + c.agent_ext)}</a> (ext ${esc(c.agent_ext)})</dd>
       <dt>Started</dt><dd>${fmt.full(c.start_ms)}</dd>
       <dt>Ring time</dt><dd class="num">${c.ring_sec ? c.ring_sec + ' s' : '—'}</dd>
@@ -739,7 +750,7 @@ async function openDrawer(id, quiet = false) {
     </dl>
     ${c.summary && c.analysis?.status !== 'done' ? `<div class="section-t">3CX summary</div><div class="box">${esc(c.summary)}</div>` : ''}
     ${aiSection(c)}
-    ${c.transcription && c.analysis?.status !== 'done' ? `<div class="section-t">Transcript</div><div class="box" style="max-height:320px;overflow:auto">${esc(c.transcription)}</div>` : ''}
+    ${c.transcription && c.analysis?.status !== 'done' ? `<div class="section-t">Transcript</div>${transcriptHtml(c)}` : ''}
     <div class="section-t">Other calls with this number</div>
     ${c.history.length ? `<table><tbody>${c.history.map(h => `<tr data-id="${h.id}"><td class="num">${fmt.dt(h.start_ms)}</td><td>${esc(h.agent_name)}</td><td>${esc(OUTCOME[h.outcome] || h.outcome)}</td><td class="r num">${h.talk_sec ? fmt.dur(h.talk_sec) : '—'}</td></tr>`).join('')}</tbody></table>` : '<div class="tiny">None — first contact.</div>'}`;
   const close = () => { S.drawerId = null; root.innerHTML = ''; };
@@ -750,21 +761,51 @@ async function openDrawer(id, quiet = false) {
   dw.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => openDrawer(tr.dataset.id));
   bindAiSection(c, id);
   bindPlayer(dw, keepAudio);
+  const vb = $('#dvm'); if (vb) vb.onclick = async () => { vb.disabled = true; await api(`/api/calls/${id}/voicemail`, { method: 'POST', body: JSON.stringify({ vm: vb.dataset.vm === '1' }) }); openDrawer(id, true); };
   F.drawerExtras(dw, c, id);
 }
 
+// Transcript segments with timestamps (from speech-to-text) make each line clickable.
+const segs = (c) => { try { return JSON.parse(c.transcript_segments || '[]'); } catch { return []; } };
+const ts = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+function transcriptHtml(c) {
+  const list = segs(c), playable = Boolean(c.recording_id || c.recording_file || c.recording_url);
+  if (!list.length) return `<div class="box" style="max-height:320px;overflow:auto">${esc(c.transcription)}</div>`;
+  return `<div class="box tx" id="dtx" style="max-height:360px;overflow:auto">${list.map(([st, en, t], i) =>
+    `<div class="tx-line${playable ? ' seek' : ''}" data-i="${i}" data-s="${st}" data-e="${en}" ${playable ? 'role="button" tabindex="0"' : ''}><span class="tx-t num">${ts(st)}</span><span>${esc(t)}</span></div>`).join('')}</div>
+    ${playable ? '<div class="tiny" style="margin-top:4px">Click a line to hear that moment.</div>' : ''}`;
+}
+
+let savedRate = 1; try { savedRate = +localStorage.getItem('rec-rate') || 1; } catch {}
 function bindPlayer(dw, keep) {
   let au = dw.querySelector('#daudio'); if (!au) return;
-  if (keep) { au.replaceWith(keep); au = keep; }
+  if (keep) { au.replaceWith(keep); au = keep; } else au.playbackRate = savedRate;
   const msg = dw.querySelector('#drecmsg');
-  dw.querySelectorAll('[data-rate]').forEach(b => {
-    b.classList.toggle('on', +b.dataset.rate === (au.playbackRate || 1));
-    b.onclick = () => { au.playbackRate = +b.dataset.rate; dw.querySelectorAll('[data-rate]').forEach(x => x.classList.toggle('on', x === b)); };
-  });
+  const paintRate = () => dw.querySelectorAll('[data-rate]').forEach(x => x.classList.toggle('on', +x.dataset.rate === au.playbackRate));
+  paintRate();
+  au.onratechange = () => { paintRate(); savedRate = au.playbackRate; try { localStorage.setItem('rec-rate', String(savedRate)); } catch {} };
+  dw.querySelectorAll('[data-rate]').forEach(b => b.onclick = () => { au.playbackRate = +b.dataset.rate; });
+  dw.querySelectorAll('[data-skip]').forEach(b => b.onclick = () => { au.currentTime = Math.max(0, Math.min(au.duration || Infinity, au.currentTime + +b.dataset.skip)); });
+  // transcript sync
+  const tx = dw.querySelector('#dtx'), lines = tx ? [...tx.querySelectorAll('.tx-line')] : [];
+  let cur = -1;
+  const seekTo = (el) => { au.currentTime = +el.dataset.s; au.play().catch(() => {}); };
+  lines.forEach(el => { if (!el.classList.contains('seek')) return; el.onclick = () => seekTo(el); el.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); seekTo(el); } }; });
+  au.ontimeupdate = () => {
+    if (!lines.length) return;
+    const t = au.currentTime;
+    const i = lines.findIndex(el => t >= +el.dataset.s && t < +el.dataset.e);
+    if (i === cur) return;
+    lines[cur]?.classList.remove('now'); cur = i;
+    if (i < 0) return;
+    const el = lines[i]; el.classList.add('now');
+    if (!au.paused) { const top = el.offsetTop - tx.offsetTop; if (top < tx.scrollTop || top > tx.scrollTop + tx.clientHeight - 40) tx.scrollTo({ top: top - 40, behavior: 'smooth' }); }
+  };
   au.onerror = async () => {
-    msg.textContent = 'Loading recording from 3CX failed';
+    msg.textContent = 'Couldn\'t load the recording';
     const r = await fetch(au.src, { headers: { Range: 'bytes=0-1' } }).catch(() => null);
-    const d = r && !r.ok ? await r.json().catch(() => null) : null;
+    if (r?.ok) { msg.textContent = 'This browser can\'t play this recording format. Use Download.'; return; }
+    const d = r ? await r.json().catch(() => null) : null;
     if (d?.error) msg.textContent = d.error;
   };
   au.onwaiting = () => { if (au.currentTime === 0) msg.textContent = 'Fetching recording from 3CX…'; };

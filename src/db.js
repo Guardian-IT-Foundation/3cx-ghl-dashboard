@@ -68,9 +68,6 @@ CREATE TABLE IF NOT EXISTS calls (
 CREATE INDEX IF NOT EXISTS idx_calls_agent_start ON calls(agent_ext, start_ms);
 CREATE INDEX IF NOT EXISTS idx_calls_number ON calls(number_e164, start_ms);
 CREATE INDEX IF NOT EXISTS idx_calls_ghl ON calls(ghl_status, ghl_next_attempt_ms);
--- Covering indexes: dashboard aggregates read only these narrow indexes, never the wide rows (raw 3CX data, transcripts).
-CREATE INDEX IF NOT EXISTS idx_calls_agg ON calls(local_date, agent_ext, direction, answered, talk_sec, outcome, local_hour, number_e164, start_ms, ghl_status);
-CREATE INDEX IF NOT EXISTS idx_calls_agent_date ON calls(agent_ext, local_date, local_hour, direction, answered, talk_sec, outcome, start_ms, number_e164);
 
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
 `);
@@ -180,7 +177,12 @@ export function addColumn(table, col, def) {
 addColumn('calls', 'caller_id', "TEXT DEFAULT ''");      // outbound caller ID used (for number-health tracking)
 addColumn('calls', 'disposition', "TEXT DEFAULT ''");    // agent's one-tap outcome
 addColumn('agents', 'outbound_cid', "TEXT DEFAULT ''");
-db.exec('DROP INDEX IF EXISTS idx_calls_date_agent');      // replaced by the covering idx_calls_agg
+addColumn('calls', 'vm', 'INTEGER DEFAULT 0');                 // voicemail left (see voicemail.js)
+addColumn('calls', 'vm_source', "TEXT DEFAULT ''");
+// Covering indexes: dashboard aggregates read only these narrow indexes, never the wide rows (raw 3CX data, transcripts).
+db.exec(`CREATE INDEX IF NOT EXISTS idx_calls_agg2 ON calls(local_date, agent_ext, direction, answered, vm, talk_sec, outcome, local_hour, number_e164, start_ms, ghl_status);
+CREATE INDEX IF NOT EXISTS idx_calls_agent_date2 ON calls(agent_ext, local_date, local_hour, direction, answered, vm, talk_sec, outcome, start_ms, number_e164);
+DROP INDEX IF EXISTS idx_calls_agg; DROP INDEX IF EXISTS idx_calls_agent_date; DROP INDEX IF EXISTS idx_calls_date_agent;`);
 // Keep the query planner's statistics fresh (cheap; SQLite only re-analyzes what changed).
 db.exec('PRAGMA optimize=0x10002');
 setInterval(() => { try { db.exec('PRAGMA optimize'); } catch {} }, 6 * 3600000).unref();

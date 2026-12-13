@@ -22,6 +22,7 @@ import { presence } from './threecx.js';
 import { bus } from './bus.js';
 import { invalidate } from './cache.js';
 import { serveRecording } from './recordings.js';
+import { setVoicemail } from './voicemail.js';
 import { db, getCall } from './db.js';
 import { normalizePhone, log, warn } from './util.js';
 
@@ -205,6 +206,12 @@ export function createServer() {
           need(staff || c.agent_ext === user.ext || inLibrary(c.id));
           try { return await serveRecording(req, res, c.id, SECURITY_HEADERS); }
           catch (e) { return send(req, res, e.status || 502, { error: e.message }); }
+        }
+        if ((m = /^\/api\/calls\/(\d+)\/voicemail$/.exec(p)) && post) {
+          const c = getCall(m[1]); if (!c) return send(req, res, 404, { error: 'call not found' });
+          need(staff || c.agent_ext === user.ext);
+          setVoicemail(c.id, Boolean((await body()).vm), 'manual');
+          return send(req, res, 200, { ok: true });
         }
         if ((m = /^\/api\/calls\/(\d+)(?:\/(retry|analyze))?$/.exec(p))) {
           const c = getCall(m[1]); if (!c) return send(req, res, 404, { error: 'call not found' });

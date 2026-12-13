@@ -12,11 +12,12 @@ const CONV = () => config.conversationSeconds;
 const sumsSql = () => `
   COUNT(*)                                                         AS calls,
   SUM(direction='outbound')                                        AS dials,
-  SUM(direction='outbound' AND answered=1)                         AS connects,
-  SUM(direction='outbound' AND talk_sec >= ${CONV()})              AS conversations,
+  SUM(direction='outbound' AND answered=1 AND vm=0)                         AS connects,
+  SUM(direction='outbound' AND talk_sec >= ${CONV()} AND vm=0)              AS conversations,
   SUM(direction='inbound')                                         AS inbound,
   SUM(direction='inbound' AND answered=1)                          AS inbound_answered,
   SUM(outcome='missed')                                            AS missed,
+  SUM(direction='outbound' AND vm=1)                               AS voicemails,
   COALESCE(SUM(talk_sec),0)                                        AS talk_sec,
   COALESCE(SUM(CASE WHEN direction='outbound' THEN talk_sec END),0) AS out_talk_sec,
   MAX(talk_sec)                                                    AS longest_sec,
@@ -28,7 +29,7 @@ const totalsSql = () => `${sumsSql()},
   COUNT(DISTINCT CASE WHEN direction='outbound' THEN number_e164 END) AS unique_numbers,
   COUNT(DISTINCT local_date || '-' || local_hour)                  AS active_hours`;
 
-const ADD = ['calls', 'dials', 'connects', 'conversations', 'inbound', 'inbound_answered', 'missed', 'talk_sec', 'out_talk_sec'];
+const ADD = ['calls', 'dials', 'connects', 'conversations', 'inbound', 'inbound_answered', 'missed', 'voicemails', 'talk_sec', 'out_talk_sec'];
 function combine(rows) {
   const t = Object.fromEntries(ADD.map(k => [k, 0]));
   t.longest_sec = 0; t.first_ms = 0; t.last_ms = 0;
@@ -46,12 +47,13 @@ function finish(t) {
   const answered = n('connects') + n('inbound_answered');
   return {
     calls: n('calls'), dials: n('dials'), connects: n('connects'), conversations: n('conversations'),
-    inbound: n('inbound'), inboundAnswered: n('inbound_answered'), missed: n('missed'),
+    inbound: n('inbound'), inboundAnswered: n('inbound_answered'), missed: n('missed'), voicemails: n('voicemails'),
     talkSec: n('talk_sec'), outTalkSec: n('out_talk_sec'), longestSec: n('longest_sec'),
     uniqueNumbers: n('unique_numbers'), activeDays: n('active_days'), activeHours: n('active_hours'),
     firstMs: n('first_ms'), lastMs: n('last_ms'),
     connectRate: n('dials') ? n('connects') / n('dials') : 0,
     conversationRate: n('dials') ? n('conversations') / n('dials') : 0,
+    voicemailRate: n('dials') ? n('voicemails') / n('dials') : 0,
     avgTalkSec: answered ? Math.round(n('talk_sec') / answered) : 0,
     dialsPerHour: n('active_hours') ? n('dials') / n('active_hours') : 0,
   };
@@ -87,16 +89,16 @@ function prevTotals(range, ext) {
 function trend(range, ext) {
   const { w, p } = where(range, ext);
   if (range.days === 1) {
-    const rows = db.prepare(`SELECT local_hour k, SUM(direction='outbound') dials, SUM(direction='outbound' AND answered=1) connects,
-      SUM(direction='outbound' AND talk_sec >= ${CONV()}) conversations FROM calls WHERE ${w} GROUP BY local_hour`).all(...p);
+    const rows = db.prepare(`SELECT local_hour k, SUM(direction='outbound') dials, SUM(direction='outbound' AND answered=1 AND vm=0) connects,
+      SUM(direction='outbound' AND talk_sec >= ${CONV()} AND vm=0) conversations FROM calls WHERE ${w} GROUP BY local_hour`).all(...p);
     const m = new Map(rows.map(r => [r.k, r]));
     const lo = Math.min(7, ...rows.map(r => r.k)), hi = Math.max(18, ...rows.map(r => r.k));
     const out = [];
     for (let h = lo; h <= hi; h++) out.push({ key: String(h), label: hourLabel(h), dials: m.get(h)?.dials || 0, connects: m.get(h)?.connects || 0, conversations: m.get(h)?.conversations || 0 });
     return { unit: 'hour', points: out };
   }
-  const rows = db.prepare(`SELECT local_date k, SUM(direction='outbound') dials, SUM(direction='outbound' AND answered=1) connects,
-    SUM(direction='outbound' AND talk_sec >= ${CONV()}) conversations FROM calls WHERE ${w} GROUP BY local_date`).all(...p);
+  const rows = db.prepare(`SELECT local_date k, SUM(direction='outbound') dials, SUM(direction='outbound' AND answered=1 AND vm=0) connects,
+    SUM(direction='outbound' AND talk_sec >= ${CONV()} AND vm=0) conversations FROM calls WHERE ${w} GROUP BY local_date`).all(...p);
   const m = new Map(rows.map(r => [r.k, r]));
   const out = [];
   for (let d = range.from; d <= range.to; d = addDays(d, 1)) {
@@ -110,7 +112,7 @@ const hourLabel = (h) => `${((h + 11) % 12) + 1}${h < 12 ? 'a' : 'p'}`;
 
 function hourly(range, ext) {
   const { w, p } = where(range, ext);
-  const rows = db.prepare(`SELECT local_hour h, SUM(direction='outbound') dials, SUM(direction='outbound' AND answered=1) connects
+  const rows = db.prepare(`SELECT local_hour h, SUM(direction='outbound') dials, SUM(direction='outbound' AND answered=1 AND vm=0) connects
     FROM calls WHERE ${w} GROUP BY local_hour`).all(...p);
   const m = new Map(rows.map(r => [r.h, r]));
   const lo = Math.min(7, ...rows.map(r => r.h)), hi = Math.max(18, ...rows.map(r => r.h));
@@ -122,7 +124,7 @@ function hourly(range, ext) {
 }
 
 function syncStats() {
-  const r = db.prepare(`SELECT ghl_status s, COUNT(*) n FROM calls INDEXED BY idx_calls_agg WHERE local_date >= ? GROUP BY ghl_status`).all(addDays(todayLocal(), -7));
+  const r = db.prepare(`SELECT ghl_status s, COUNT(*) n FROM calls INDEXED BY idx_calls_agg2 WHERE local_date >= ? GROUP BY ghl_status`).all(addDays(todayLocal(), -7));
   return Object.fromEntries(r.map(x => [x.s, x.n]));
 }
 
@@ -168,14 +170,15 @@ export function agentDetail(ext, range) {
 
 function agentData(ext, agent, range) {
   const { w, p } = where(range, ext);
-  const outcomes = db.prepare(`SELECT outcome, COUNT(*) n, SUM(talk_sec) talk FROM calls WHERE ${w} GROUP BY outcome`).all(...p);
+  const outcomes = db.prepare(`SELECT CASE WHEN vm=1 THEN 'voicemail' ELSE outcome END outcome, COUNT(*) n, SUM(talk_sec) talk FROM calls WHERE ${w} GROUP BY 1`).all(...p);
   const buckets = db.prepare(`SELECT
       SUM(direction='outbound' AND answered=0) b_none,
-      SUM(direction='outbound' AND answered=1 AND talk_sec < 30) b_lt30,
-      SUM(direction='outbound' AND talk_sec >= 30 AND talk_sec < 60) b_30_60,
-      SUM(direction='outbound' AND talk_sec >= 60 AND talk_sec < 180) b_1_3,
-      SUM(direction='outbound' AND talk_sec >= 180 AND talk_sec < 600) b_3_10,
-      SUM(direction='outbound' AND talk_sec >= 600) b_10p
+      SUM(direction='outbound' AND answered=1 AND vm=1) b_vm,
+      SUM(direction='outbound' AND answered=1 AND vm=0 AND talk_sec < 30) b_lt30,
+      SUM(direction='outbound' AND vm=0 AND talk_sec >= 30 AND talk_sec < 60) b_30_60,
+      SUM(direction='outbound' AND vm=0 AND talk_sec >= 60 AND talk_sec < 180) b_1_3,
+      SUM(direction='outbound' AND vm=0 AND talk_sec >= 180 AND talk_sec < 600) b_3_10,
+      SUM(direction='outbound' AND vm=0 AND talk_sec >= 600) b_10p
     FROM calls WHERE ${w}`).get(...p);
   const topNumbers = db.prepare(`SELECT number_e164 number, MAX(contact_name) name, MAX(ghl_contact_id) contact_id, COUNT(*) attempts,
       SUM(answered) answered, SUM(talk_sec) talk, MAX(start_ms) last_ms
@@ -188,7 +191,7 @@ function agentData(ext, agent, range) {
     range, totals: totals(range, ext), prev: prevTotals(range, ext),
     trend: trend(range, ext), hourly: hourly(range, ext), outcomes,
     talkBuckets: [
-      { label: 'No answer', n: buckets.b_none || 0 }, { label: '< 30s', n: buckets.b_lt30 || 0 }, { label: '30–60s', n: buckets.b_30_60 || 0 },
+      { label: 'No answer', n: buckets.b_none || 0 }, { label: 'Voicemail', n: buckets.b_vm || 0 }, { label: '< 30s', n: buckets.b_lt30 || 0 }, { label: '30–60s', n: buckets.b_30_60 || 0 },
       { label: '1–3m', n: buckets.b_1_3 || 0 }, { label: '3–10m', n: buckets.b_3_10 || 0 }, { label: '10m+', n: buckets.b_10p || 0 },
     ],
     topNumbers,
@@ -208,12 +211,16 @@ function callListData(qs, range) {
   const conds = ['local_date BETWEEN ? AND ?']; const p = [range.from, range.to];
   if (qs.get('agent')) { conds.push('agent_ext = ?'); p.push(qs.get('agent')); }
   if (qs.get('direction')) { conds.push('direction = ?'); p.push(qs.get('direction')); }
-  if (qs.get('outcome') === 'conversation') { conds.push(`talk_sec >= ${CONV()}`); }
+  if (qs.get('outcome') === 'conversation') { conds.push(`talk_sec >= ${CONV()} AND vm = 0`); }
+  else if (qs.get('outcome') === 'voicemail') conds.push('vm = 1');
+  else if (qs.get('outcome') === 'connected') conds.push("outcome = 'connected' AND vm = 0");
   else if (qs.get('outcome')) { conds.push('outcome = ?'); p.push(qs.get('outcome')); }
   if (qs.get('hour')) { conds.push('local_hour = ?'); p.push(Number(qs.get('hour'))); }
   if (qs.get('date')) { conds.push('local_date = ?'); p.push(qs.get('date')); }
   if (qs.get('ghl')) { conds.push('ghl_status = ?'); p.push(qs.get('ghl')); }
   if (qs.get('number')) { conds.push('number_e164 = ?'); p.push(qs.get('number')); }
+  if (qs.get('rec') === '1') conds.push("(recording_url <> '' OR recording_id <> '' OR recording_file <> '')");
+  if (qs.get('rec') === '0') conds.push("recording_url = '' AND recording_id = '' AND recording_file = ''");
   if (qs.get('q')) {
     const digits = qs.get('q').replace(/\D/g, '');
     conds.push(`(contact_name LIKE ? ${digits ? 'OR number_e164 LIKE ?' : ''})`);
@@ -225,7 +232,7 @@ function callListData(qs, range) {
   const limit = Math.min(500, Math.max(1, parseInt(qs.get('limit') || '50', 10)));
   const offset = Math.max(0, parseInt(qs.get('offset') || '0', 10));
   const total = db.prepare(`SELECT COUNT(*) n FROM calls WHERE ${w}`).get(...p).n;
-  const rows = db.prepare(`SELECT id, agent_ext, direction, outcome, answered, number_e164, contact_name, start_ms, ring_sec, talk_sec,
+  const rows = db.prepare(`SELECT id, agent_ext, direction, outcome, answered, vm, vm_source, number_e164, contact_name, start_ms, ring_sec, talk_sec,
       (recording_url <> '' OR recording_id <> '' OR recording_file <> '') has_recording, summary <> '' has_summary, ghl_status, ghl_contact_id, source
     FROM calls WHERE ${w} ORDER BY ${sort} ${dir}, id DESC LIMIT ? OFFSET ?`).all(...p, limit, offset);
   const names = new Map(listAgents().map(a => [a.ext, a.name]));
@@ -236,11 +243,11 @@ export function callDetail(id) {
   const c = getCall(id);
   if (!c) return null;
   const history = c.number_e164
-    ? db.prepare(`SELECT id, agent_ext, direction, outcome, start_ms, talk_sec FROM calls WHERE number_e164=? AND id<>? ORDER BY start_ms DESC LIMIT 25`).all(c.number_e164, c.id)
+    ? db.prepare(`SELECT id, agent_ext, direction, CASE WHEN vm=1 THEN 'voicemail' ELSE outcome END outcome, start_ms, talk_sec FROM calls WHERE number_e164=? AND id<>? ORDER BY start_ms DESC LIMIT 25`).all(c.number_e164, c.id)
     : [];
   const names = new Map(listAgents().map(a => [a.ext, a.name]));
   return {
-    ...c, raw: undefined, agent: getAgent(c.agent_ext), contactUrl: contactUrl(c.ghl_contact_id), conversation: c.talk_sec >= CONV(),
+    ...c, raw: undefined, agent: getAgent(c.agent_ext), contactUrl: contactUrl(c.ghl_contact_id), conversation: c.talk_sec >= CONV() && !c.vm,
     history: history.map(h => ({ ...h, agent_name: names.get(h.agent_ext) || `Ext ${h.agent_ext}` })),
   };
 }
@@ -251,7 +258,7 @@ export function exportCsv(qs, range) {
   for (let off = 0; ; off += 500) {
     all.set('offset', String(off));
     const { rows } = callList(all, range);
-    for (const r of rows) out.push([r.id, new Date(r.start_ms).toLocaleString('en-US', { timeZone: config.timezone }), r.agent_name, r.agent_ext, r.direction, r.outcome, r.number_e164, r.contact_name, r.ring_sec, r.talk_sec, r.ghl_status, r.ghl_contact_id]);
+    for (const r of rows) out.push([r.id, new Date(r.start_ms).toLocaleString('en-US', { timeZone: config.timezone }), r.agent_name, r.agent_ext, r.direction, r.vm ? 'voicemail' : r.outcome, r.number_e164, r.contact_name, r.ring_sec, r.talk_sec, r.ghl_status, r.ghl_contact_id]);
     if (rows.length < 500 || off > 200000) break;
   }
   // Prefix cells that spreadsheets would treat as formulas (CSV injection).

@@ -279,10 +279,17 @@ async function transcribe(c) {
   form.append('model', A.stt.model);
   if (A.stt.language) form.append('language', A.stt.language);
   const t0 = Date.now();
-  const res = await fetch(`${A.stt.baseUrl}/audio/transcriptions`, { method: 'POST', headers: A.stt.apiKey ? { Authorization: `Bearer ${A.stt.apiKey}` } : {}, body: form, signal: AbortSignal.timeout(30 * 60000) });
+  const post = async (fmt) => {
+    const f = new FormData(); for (const [k, v] of form.entries()) f.append(k, v);
+    f.append('response_format', fmt);
+    return fetch(`${A.stt.baseUrl}/audio/transcriptions`, { method: 'POST', headers: A.stt.apiKey ? { Authorization: `Bearer ${A.stt.apiKey}` } : {}, body: f, signal: AbortSignal.timeout(30 * 60000) });
+  };
+  let res = await post('verbose_json');                       // with timestamps, for click-to-seek
+  if (res.status === 400) res = await post('json');           // some models only return plain text
   const d = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`Transcription failed: ${res.status} ${JSON.stringify(d).slice(0, 200)}`);
-  db.prepare('UPDATE calls SET transcription=? WHERE id=?').run(String(d.text || '').trim(), c.id);
+  const segments = Array.isArray(d.segments) ? d.segments.map(x => [Math.round(x.start * 10) / 10, Math.round(x.end * 10) / 10, String(x.text || '').trim()]).filter(x => x[2]) : [];
+  db.prepare('UPDATE calls SET transcription=?, transcript_segments=? WHERE id=?').run(String(d.text || '').trim(), segments.length ? JSON.stringify(segments) : '', c.id);
   log('ai', `call #${c.id}: transcribed ${fmtDur(c.talk_sec)} of audio in ${Math.round((Date.now() - t0) / 1000)}s`);
   bus.emit('transcript', { call_id: c.id, agent_ext: c.agent_ext });
   return getCall(c.id);

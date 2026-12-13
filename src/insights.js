@@ -25,7 +25,7 @@ bus.on('call', (e) => {
 });
 
 function dayStats(ext, date) {
-  const r = db.prepare(`SELECT SUM(direction='outbound') dials, SUM(direction='outbound' AND answered=1) connects, SUM(direction='outbound' AND talk_sec >= ${CONV()}) conversations,
+  const r = db.prepare(`SELECT SUM(direction='outbound') dials, SUM(direction='outbound' AND answered=1 AND vm=0) connects, SUM(direction='outbound' AND talk_sec >= ${CONV()} AND vm=0) conversations,
       SUM(talk_sec) talk FROM calls WHERE agent_ext=? AND local_date=?`).get(ext, date);
   const meetings = db.prepare(`SELECT COUNT(DISTINCT COALESCE(NULLIF(d.call_id,0), 'd'||d.id)) n FROM dispositions d WHERE d.agent_ext=? AND d.local_date=? AND d.disposition='meeting_booked'`).get(ext, date).n;
   return { dials: r.dials || 0, connects: r.connects || 0, conversations: r.conversations || 0, talkSec: r.talk || 0, meetings };
@@ -42,7 +42,7 @@ export function myDay(ext) {
     if (!s.dials) continue; if (s.dials >= S.goals.dials) streak++; else break;
   }
   if (t.dials >= S.goals.dials) streak++;
-  const hours = db.prepare(`SELECT local_hour h, SUM(direction='outbound') dials, SUM(direction='outbound' AND answered=1) connects FROM calls
+  const hours = db.prepare(`SELECT local_hour h, SUM(direction='outbound') dials, SUM(direction='outbound' AND answered=1 AND vm=0) connects FROM calls
     WHERE agent_ext=? AND local_date >= ? GROUP BY local_hour HAVING dials >= 15 ORDER BY CAST(connects AS REAL)/dials DESC LIMIT 1`).get(ext, addDays(today, -30));
   const tips = db.prepare(`SELECT data FROM call_analysis WHERE agent_ext=? AND status='done' AND local_date >= ? ORDER BY call_id DESC LIMIT 40`).all(ext, addDays(today, -14))
     .flatMap(r => (JSON.parse(r.data).coaching || []).filter(c => c.priority === 'high'));
@@ -98,8 +98,8 @@ export function inLibrary(callId) {
 
 // ---------------------------------------------------------------- new-hire ramp
 function weekly(ext, startDate, weeks = 12) {
-  const rows = db.prepare(`SELECT CAST((julianday(local_date) - julianday(?)) / 7 AS INTEGER) + 1 wk, SUM(direction='outbound') dials, SUM(direction='outbound' AND answered=1) connects,
-      SUM(direction='outbound' AND talk_sec >= ${CONV()}) conv FROM calls WHERE agent_ext=? AND local_date >= ? GROUP BY wk HAVING wk BETWEEN 1 AND ?`).all(startDate, ext, startDate, weeks);
+  const rows = db.prepare(`SELECT CAST((julianday(local_date) - julianday(?)) / 7 AS INTEGER) + 1 wk, SUM(direction='outbound') dials, SUM(direction='outbound' AND answered=1 AND vm=0) connects,
+      SUM(direction='outbound' AND talk_sec >= ${CONV()} AND vm=0) conv FROM calls WHERE agent_ext=? AND local_date >= ? GROUP BY wk HAVING wk BETWEEN 1 AND ?`).all(startDate, ext, startDate, weeks);
   const meet = new Map(db.prepare(`SELECT CAST((julianday(local_date) - julianday(?)) / 7 AS INTEGER) + 1 wk, COUNT(*) n FROM dispositions WHERE agent_ext=? AND disposition='meeting_booked' AND local_date >= ? GROUP BY wk`).all(startDate, ext, startDate).map(r => [r.wk, r.n]));
   const skill = new Map();
   for (const r of db.prepare(`SELECT CAST((julianday(local_date) - julianday(?)) / 7 AS INTEGER) + 1 wk, data FROM call_analysis WHERE agent_ext=? AND status='done' AND local_date >= ?`).all(startDate, ext, startDate)) {

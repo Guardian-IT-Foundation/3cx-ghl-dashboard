@@ -4,6 +4,13 @@ import { config } from './config.js';
 import { db, getAgent, agentName, getCall } from './db.js';
 import { bus } from './bus.js';
 import { getSettings, fill, DISPOSITIONS } from './settings.js';
+import { setVoicemail } from './voicemail.js';
+// The agent's one-tap outcome is better evidence than transcript detection.
+const HUMAN = new Set(['meeting_booked', 'interested', 'callback', 'not_interested', 'wrong_number', 'do_not_call']);
+function voicemailFromDisposition(callId, disposition) {
+  if (disposition === 'voicemail') setVoicemail(callId, 1, 'agent');
+  else if (HUMAN.has(disposition)) setVoicemail(callId, 0, 'agent');
+}
 import { enqueue, onJob } from './jobs.js';
 import { ghlConfigured, contactsByTag, getContact, addTags, addNote, createTask, setOpportunity, sendMessage, ghlUserFor, contactUrl } from './ghl.js';
 import { makeCall, hangUp, presence, threecxConfigured } from './threecx.js';
@@ -182,7 +189,7 @@ export function dispose(user, { itemId, number, contactId, disposition, note, ca
   const date = new Date(now).toLocaleDateString('en-CA', { timeZone: config.timezone });
   const r = db.prepare(`INSERT INTO dispositions(agent_ext, username, contact_id, number_e164, disposition, note, callback_ms, call_id, queue_item_id, local_date, created_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?)`)
     .run(user.ext, user.username, contactId || '', number || '', disposition, String(note || '').slice(0, 1000), Number.isFinite(cbMs) ? cbMs : 0, call?.id || 0, item?.id || 0, date, now);
-  if (call) db.prepare('UPDATE calls SET disposition=? WHERE id=?').run(disposition, call.id);
+  if (call) { db.prepare('UPDATE calls SET disposition=? WHERE id=?').run(disposition, call.id); voicemailFromDisposition(call.id, disposition); }
   if (item) db.prepare(`UPDATE dial_queue SET status='done', result=?, updated_ms=? WHERE id=?`).run(disposition, now, item.id);
   if (disposition === 'do_not_call' && number) addDnc(number, 'Agent marked Do not call', user.username);
   const id = Number(r.lastInsertRowid);
@@ -197,7 +204,7 @@ bus.on('call', (e) => {
   if (!e.inserted) return;
   const c = getCall(e.id); if (!c?.number_e164) return;
   const d = db.prepare(`SELECT id, disposition FROM dispositions WHERE agent_ext=? AND number_e164=? AND call_id=0 AND created_ms > ? ORDER BY id DESC LIMIT 1`).get(c.agent_ext, c.number_e164, Date.now() - 20 * 60000);
-  if (d) { db.prepare('UPDATE dispositions SET call_id=? WHERE id=?').run(c.id, d.id); db.prepare('UPDATE calls SET disposition=? WHERE id=?').run(d.disposition, c.id); }
+  if (d) { db.prepare('UPDATE dispositions SET call_id=? WHERE id=?').run(c.id, d.id); db.prepare('UPDATE calls SET disposition=? WHERE id=?').run(d.disposition, c.id); voicemailFromDisposition(c.id, d.disposition); }
 });
 
 // GHL side effects for a disposition (runs in the durable job queue).

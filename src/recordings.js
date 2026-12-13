@@ -18,6 +18,7 @@ const DIR = path.join(config.dataDir, 'recordings');
 
 addColumn('calls', 'recording_id', "TEXT DEFAULT ''");
 addColumn('calls', 'recording_file', "TEXT DEFAULT ''");
+addColumn('calls', 'transcript_segments', "TEXT DEFAULT ''");   // [[startSec, endSec, text], ...] for click-to-seek
 
 export const hasRecording = (c) => Boolean(c && (c.recording_file || c.recording_id || c.recording_url));
 export const HAS_RECORDING_SQL = "(recording_url <> '' OR recording_id <> '' OR recording_file <> '')";
