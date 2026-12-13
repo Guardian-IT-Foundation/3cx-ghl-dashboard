@@ -99,9 +99,17 @@ export function applySnapshot(list) {
 }
 
 let snapshotTimer = null;
+// Log repeated failures at most once a minute so the log stays readable.
+let lastErr = { msg: '', at: 0 };
+function warnOnce(msg) {
+  if (msg !== lastErr.msg || Date.now() - lastErr.at > 60000) { warn('3cx', msg); lastErr = { msg, at: Date.now() }; }
+}
 async function refreshSnapshot() {
-  try { applySnapshot(await api('/callcontrol')); }
-  catch (e) { warn('3cx', 'Presence snapshot failed:', e.message); }
+  try { applySnapshot(await api('/callcontrol')); if (lastErr.msg) { log('3cx', 'Presence snapshot working again'); lastErr = { msg: '', at: 0 }; } }
+  catch (e) {
+    const hint = e.status === 403 ? ' — check the 3CX API client: Department scope with System Owner role, Call Control API access ticked, Enterprise license, and Console Restrictions' : '';
+    warnOnce(`Presence snapshot failed: ${e.message}${hint}`);
+  }
 }
 function debouncedSnapshot() {
   clearTimeout(snapshotTimer);
