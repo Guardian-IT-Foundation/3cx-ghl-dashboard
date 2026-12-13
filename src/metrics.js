@@ -133,6 +133,22 @@ function presenceFor(ext) {
   return p ? { state: p.state, since: p.since, number: p.number || '', name: p.name || '' } : { state: 'unknown' };
 }
 
+// Inbound calls from outside numbers, counted once per caller call across the whole team:
+// a call that rings several agents (ring group / queue) creates one leg per agent, so legs from the
+// same number within 2 minutes are merged. Answered if any agent picked up.
+function inboundTeam(from, to) {
+  const rows = db.prepare(`SELECT number_e164 n, start_ms s, answered a, talk_sec t FROM calls INDEXED BY idx_calls_agg2
+    WHERE local_date BETWEEN ? AND ? AND direction='inbound' ORDER BY number_e164, start_ms`).all(from, to);
+  let calls = 0, answered = 0, talk = 0, cur = null;
+  const close = () => { if (cur) { calls++; if (cur.a) answered++; talk += cur.t; } };
+  for (const r of rows) {
+    if (cur && r.n && r.n === cur.n && r.s - cur.last <= 120000) { cur.a ||= r.a; cur.t += r.t; cur.last = r.s; continue; }
+    close(); cur = { n: r.n, a: r.a, t: r.t, last: r.s };
+  }
+  close();
+  return { calls, answered, missed: calls - answered, answerRate: calls ? answered / calls : 0, talkSec: talk };
+}
+
 // Numbers only (no live presence), so the result can be cached and shared by every viewer.
 function overviewData(range) {
   const { w, p } = where(range), pv = where(range, null, true);
@@ -147,6 +163,7 @@ function overviewData(range) {
     byExt, prevDials,
     totals: finish({ ...combine(rows), ...team, active_hours: teamHours }),
     prev: finish(combine(prevRows)),
+    inboundTeam: inboundTeam(range.from, range.to), prevInboundTeam: inboundTeam(range.prevFrom, range.prevTo),
     trend: trend(range), hourly: hourly(range), sync: syncStats(),
   };
 }
@@ -158,7 +175,7 @@ export function overview(range) {
     .filter(a => !config.agentExtensions.length || config.agentExtensions.includes(a.ext))
     .map(a => ({ ext: a.ext, name: a.name, presence: presenceFor(a.ext), ...(d.byExt[a.ext] || finish({})), prevDials: d.prevDials[a.ext] || 0 }))
     .filter(a => a.calls > 0 || a.presence.state !== 'unknown' || config.agentExtensions.includes(a.ext));
-  return { range, totals: d.totals, prev: d.prev, trend: d.trend, hourly: d.hourly, agents, sync: d.sync, conversationSeconds: CONV() };
+  return { range, totals: d.totals, prev: d.prev, inboundTeam: d.inboundTeam, prevInboundTeam: d.prevInboundTeam, trend: d.trend, hourly: d.hourly, agents, sync: d.sync, conversationSeconds: CONV() };
 }
 
 export function agentDetail(ext, range) {

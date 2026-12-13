@@ -75,7 +75,7 @@ h2 { font-size: 15px; margin: 0; }
 
 /* ---- cards ---- */
 .grid { display: grid; gap: 16px; }
-.kpis { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); margin: 14px 0 16px; }
+.kpis { grid-template-columns: repeat(auto-fit, minmax(126px, 1fr)); margin: 14px 0 16px; }
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .card .hd { display: flex; align-items: center; gap: 10px; padding: 14px 16px 6px; }
 .card .hd .sub { margin-left: auto; }

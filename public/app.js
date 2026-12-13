@@ -358,8 +358,9 @@ async function viewTeam(main, r, quiet) {
       ${kpi('Conversations', fmt.n(t.conversations), `${delta(t.conversations, p.conversations)} <span>≥ ${d.conversationSeconds}s talk</span>`, `/calls?outcome=conversation`)}
       ${kpi('Voicemails left', fmt.n(t.voicemails), `${delta(t.voicemails, p.voicemails)} <span>${fmt.pct(t.voicemailRate)} of dials</span>`, `/calls?outcome=voicemail`)}
       ${kpi('Talk time', fmt.dur(t.talkSec), `${delta(t.talkSec, p.talkSec)} <span>avg ${fmt.dur(t.avgTalkSec)}</span>`, `/calls?sort=talk`)}
-      ${kpi('Inbound', fmt.n(t.inbound), `<span>${fmt.n(t.missed)} missed</span>`, `/calls?direction=inbound`)}
+      ${kpi('Agent inbound', fmt.n(t.inbound), `<span>${fmt.n(t.missed)} missed legs</span>`, `/calls?direction=inbound`)}
       ${kpi('GHL sync', failed ? `${fmt.n(failed)} failed` : pending ? `${fmt.n(pending)} queued` : 'Healthy', `<span>${fmt.n(d.sync.synced || 0)} synced in last 7 days</span>`, failed ? `/calls?ghl=failed` : pending ? `/calls?ghl=pending` : `/calls`)}
+      ${kpi('Inbound calls', fmt.n(d.inboundTeam.calls), `${delta(d.inboundTeam.calls, d.prevInboundTeam.calls)} <span>${fmt.n(d.inboundTeam.answered)} answered · ${fmt.n(d.inboundTeam.missed)} missed${d.inboundTeam.calls ? ` · ${fmt.pct(d.inboundTeam.answerRate)} answered` : ''}</span>`, `/calls?direction=inbound`)}
     </div>
     <div class="card" style="margin-bottom:16px">
       <div class="hd"><h2>Live floor</h2><span class="sub">Click an agent to drill in</span></div>
