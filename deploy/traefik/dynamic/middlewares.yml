@@ -1,0 +1,24 @@
+# Shared Traefik middlewares (file provider, hot-reloaded on save).
+http:
+  middlewares:
+    secure-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: no-referrer
+    # Admin tools (Portainer, Traefik dashboard): your office / VPN public IPs only
+    admin-ips:
+      ipAllowList:
+        sourceRange:
+          - 203.0.113.10/32        # ← replace with your office public IP
+          - 10.0.0.0/8             # LAN
+          - 192.168.0.0/16
+    # Tenant 3CX endpoints can additionally be locked to the PBX IP (see tenant stack)
+
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+      sniStrict: true

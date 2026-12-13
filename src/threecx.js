@@ -1,0 +1,184 @@
+// 3CX V20 API client: OAuth token, live agent presence (Call Control API WebSocket
+// + snapshot polling), agent roster, and call-log reconciliation (XAPI).
+import { config } from './config.js';
+import { kv, upsertAgent, listAgents } from './db.js';
+import { ingestCallLogRow } from './ingest.js';
+import { bus } from './bus.js';
+import { log, warn, sleep, normalizePhone, prettyPhone } from './util.js';
+
+const T = config.threecx;
+export const threecxConfigured = () => Boolean(T.fqdn && T.clientId && T.clientSecret);
+const base = () => `https://${T.fqdn}`;
+
+// ---- token -------------------------------------------------------------------
+let token = { value: '', exp: 0 };
+export async function threecxToken() { return getToken(); }
+async function getToken() {
+  if (token.value && Date.now() < token.exp - 60000) return token.value;
+  const res = await fetch(`${base()}/connect/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: T.clientId, client_secret: T.clientSecret, grant_type: 'client_credentials' }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`3CX token request failed: ${res.status} ${await res.text()}`);
+  const d = await res.json();
+  token = { value: d.access_token, exp: Date.now() + (d.expires_in || 3600) * 1000 };
+  return token.value;
+}
+
+async function api(path, body) {
+  const res = await fetch(base() + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: `Bearer ${await getToken()}`, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(body ? 20000 : 60000),
+  });
+  if (res.status === 401) { token.value = ''; }
+  if (!res.ok) throw Object.assign(new Error(`3CX ${body ? 'POST' : 'GET'} ${path.slice(0, 120)} → ${res.status} ${(await res.text()).slice(0, 200)}`), { status: res.status });
+  const t = await res.text();
+  return t ? JSON.parse(t) : {};
+}
+
+// ---- click-to-call / hang up (Call Control API) ------------------------------
+// Uses the device-level makecall (3CX documents it as the reliable form); falls back to the DN-level call.
+export async function makeCall(ext, destination) {
+  const devices = await api(`/callcontrol/${encodeURIComponent(ext)}/devices`).catch(() => []);
+  const list = Array.isArray(devices) ? devices : devices.value || [];
+  const dev = list.find(d => /3CX|Desktop|Web/i.test(d.user_agent || '')) || list[0];
+  const body = { destination, timeout: 30, timeoutSec: 30 };
+  return dev
+    ? api(`/callcontrol/${encodeURIComponent(ext)}/devices/${encodeURIComponent(dev.device_id)}/makecall`, body)
+    : api(`/callcontrol/${encodeURIComponent(ext)}/makecall`, body);
+}
+export async function hangUp(ext) {
+  const parts = await api(`/callcontrol/${encodeURIComponent(ext)}/participants`);
+  for (const p of (Array.isArray(parts) ? parts : parts.value || [])) await api(`/callcontrol/${encodeURIComponent(ext)}/participants/${p.id}/drop`, {});
+}
+
+// ---- roster ------------------------------------------------------------------
+export async function syncRoster() {
+  try {
+    const d = await api(`/xapi/v1/Users?$select=Number,FirstName,LastName,EmailAddress,OutboundCallerID&$top=2000`)
+      .catch(() => api(`/xapi/v1/Users?$select=Number,FirstName,LastName,EmailAddress&$top=2000`));
+    for (const u of d.value || []) upsertAgent({ ext: u.Number, first_name: u.FirstName, last_name: u.LastName, email: u.EmailAddress, outbound_cid: u.OutboundCallerID });
+    log('3cx', `Roster synced: ${(d.value || []).length} users`);
+  } catch (e) { warn('3cx', 'Roster sync failed (needs the Configuration API scope):', e.message); }
+}
+
+// ---- live presence -----------------------------------------------------------
+// presence[ext] = { state: offline|idle|dialing|ringing|talking, since, number, name }
+export const presence = new Map();
+
+function stateFrom(dnEntry) {
+  const parts = dnEntry.participants || [];
+  if (!parts.length) return { state: (dnEntry.devices || []).length ? 'idle' : 'offline' };
+  const rank = { Connected: 3, Dialing: 2, Ringing: 1 };
+  const p = [...parts].sort((a, b) => (rank[b.status] || 0) - (rank[a.status] || 0))[0];
+  const state = p.status === 'Connected' ? 'talking' : p.status === 'Dialing' ? 'dialing' : p.status === 'Ringing' ? 'ringing' : 'busy';
+  const num = normalizePhone(p.party_caller_id);
+  return { state, number: num ? prettyPhone(num) : (p.party_caller_id || p.party_dn || ''), name: p.party_caller_name || '', callid: p.callid };
+}
+
+export function applySnapshot(list) {
+  const seen = new Set();
+  let changed = false;
+  for (const dn of list || []) {
+    if (dn.type && !/extension/i.test(dn.type)) continue;
+    const ext = String(dn.dn);
+    if (config.agentExtensions.length && !config.agentExtensions.includes(ext)) continue;
+    seen.add(ext);
+    const next = stateFrom(dn);
+    const prev = presence.get(ext);
+    if (!prev || prev.state !== next.state || prev.callid !== next.callid) {
+      presence.set(ext, { ...next, since: Date.now() });
+      changed = true;
+    }
+  }
+  if (changed) bus.emit('presence');
+}
+
+let snapshotTimer = null;
+async function refreshSnapshot() {
+  try { applySnapshot(await api('/callcontrol')); }
+  catch (e) { warn('3cx', 'Presence snapshot failed:', e.message); }
+}
+function debouncedSnapshot() {
+  clearTimeout(snapshotTimer);
+  snapshotTimer = setTimeout(refreshSnapshot, 150);
+}
+
+async function runWebSocket() {
+  for (let backoff = 1000; ; backoff = Math.min(backoff * 2, 60000)) {
+    try {
+      const ws = new WebSocket(`wss://${T.fqdn}/callcontrol/ws`, { headers: { Authorization: `Bearer ${await getToken()}` } });
+      await new Promise((resolve, reject) => {
+        ws.onopen = () => { log('3cx', 'Call Control WebSocket connected'); backoff = 1000; debouncedSnapshot(); };
+        ws.onmessage = (m) => {
+          try { const d = JSON.parse(m.data); if (d.event && (d.event.event_type === 0 || d.event.event_type === 1)) debouncedSnapshot(); } catch {}
+        };
+        ws.onerror = (e) => reject(new Error(e.message || 'websocket error'));
+        ws.onclose = () => resolve();
+        // tokens expire; reconnect before that happens
+        setTimeout(() => { try { ws.close(); } catch {} }, Math.max(60000, token.exp - Date.now() - 120000));
+      });
+      log('3cx', 'WebSocket closed, reconnecting');
+    } catch (e) { warn('3cx', 'WebSocket error:', e.message); }
+    await sleep(backoff);
+  }
+}
+
+// ---- call log reconciliation (XAPI) --------------------------------------------
+const q = (s) => `'${s}'`;
+async function fetchCallLog(fromIso, toIso) {
+  const fn = `/xapi/v1/ReportCallLogData/Pbx.GetCallLogData(periodFrom=${fromIso},periodTo=${toIso},sourceType=0,sourceFilter=${q('')},` +
+    `destinationType=0,destinationFilter=${q('')},callsType=0,callTimeFilterType=0,callTimeFilterFrom=${q('0:00:0')},callTimeFilterTo=${q('0:00:0')},hidePcalls=true)`;
+  const rows = [];
+  for (let skip = 0; ; skip += 500) {
+    const d = await api(`${fn}?$top=500&$skip=${skip}&$orderby=SegmentId%20desc`);
+    rows.push(...(d.value || []));
+    if ((d.value || []).length < 500) break;
+  }
+  return rows;
+}
+
+export async function syncCallLog(fromMs, toMs = Date.now()) {
+  const agentExts = new Set(listAgents().map(a => a.ext));
+  let inserted = 0, seen = 0;
+  // query in 1-day windows: 3CX is slow on large ranges
+  for (let start = fromMs; start < toMs; start += 86400000) {
+    const end = Math.min(toMs, start + 86400000);
+    const rows = await fetchCallLog(new Date(start).toISOString(), new Date(end).toISOString());
+    for (const row of rows) {
+      seen++;
+      try { const r = ingestCallLogRow(row, agentExts); if (r?.inserted) inserted++; } catch (e) { warn('3cx', 'Row skipped:', e.message); }
+    }
+  }
+  return { seen, inserted };
+}
+
+async function runCallLogSync() {
+  for (;;) {
+    const last = kv.get('xapi_cursor_ms', Date.now() - 24 * 3600 * 1000);
+    const from = last - 30 * 60 * 1000; // 30 min overlap; duplicates merge
+    const now = Date.now();
+    try {
+      const r = await syncCallLog(from, now);
+      kv.set('xapi_cursor_ms', now);
+      if (r.inserted) log('3cx', `Call log sync: ${r.seen} rows, ${r.inserted} calls not seen via journaling`);
+    } catch (e) { warn('3cx', 'Call log sync failed:', e.message); }
+    await sleep(T.xapiSyncMinutes * 60000);
+  }
+}
+
+export function startThreeCx() {
+  if (!threecxConfigured()) { log('3cx', 'Not configured — live presence and call-log sync are off.'); return; }
+  syncRoster();
+  setInterval(syncRoster, 60 * 60 * 1000);
+  if (T.livePresence) {
+    runWebSocket();
+    refreshSnapshot();
+    setInterval(refreshSnapshot, T.presencePollMs); // safety net in case events are missed
+  }
+  if (T.xapiSync) runCallLogSync();
+}

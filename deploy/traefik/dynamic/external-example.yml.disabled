@@ -1,0 +1,13 @@
+# Example: share the same public IP with a server that is NOT a container on this host
+# (e.g. an existing website or app on another machine). Rename to .yml to enable.
+http:
+  routers:
+    legacy-site:
+      rule: Host(`www.example-client.com`)
+      entryPoints: [websecure]
+      service: legacy-site
+  services:
+    legacy-site:
+      loadBalancer:
+        servers:
+          - url: http://192.168.1.50:80

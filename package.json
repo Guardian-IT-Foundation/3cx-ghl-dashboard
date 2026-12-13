@@ -1,0 +1,15 @@
+{
+  "name": "3cx-ghl-dashboard",
+  "version": "1.0.0",
+  "description": "3CX V20 to GoHighLevel call sync with a live, drillable per-agent call dashboard",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "demo": "node --disable-warning=ExperimentalWarning scripts/seed-demo.js && DEMO_MODE=true node --disable-warning=ExperimentalWarning src/index.js",
+    "backfill": "node --disable-warning=ExperimentalWarning scripts/backfill.js",
+    "hash-password": "node scripts/hash-password.js"
+  },
+  "dependencies": {}
+}

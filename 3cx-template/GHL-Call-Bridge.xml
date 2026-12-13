@@ -1,0 +1,79 @@
+<?xml version="1.0"?>
+<!--
+  3CX V20 server-side CRM template: GoHighLevel via the 3CX→GHL bridge.
+  Upload in 3CX Admin → Integrations → CRM → "Add" → Upload template.
+  - Lookup (Id=""): caller-ID name + "open contact" link from GHL for the 3CX client.
+  - ReportCall: posts every external call (outbound, inbound, missed, not answered) to the bridge.
+  Fill "Bridge URL" (e.g. https://calls.example.com) and "Bridge key" (= BRIDGE_SECRET in .env).
+  Test lookups with 3CX's CRM test tool. Journaling only fires after a real external call ends.
+-->
+<Crm Country="US" Name="GHL Call Bridge" Version="1" SupportsEmojis="true">
+  <Number Prefix="AsIs" MaxLength="[MaxLength]" />
+  <Connection MaxConcurrentRequests="4" />
+  <Parameters>
+    <Parameter Name="BridgeUrl" Type="String" Parent="General Configuration" Editor="String" Title="Bridge URL (no trailing slash):" Default="https://calls.example.com" />
+    <Parameter Name="BridgeKey" Type="Password" Parent="General Configuration" Editor="String" Title="Bridge key:" Default="" />
+    <Parameter Name="MaxLength" Type="Integer" Parent="General Configuration" Editor="String" Title="Max number length to match:" Default="10" />
+    <Parameter Name="ReportCallEnabled" Type="Boolean" Editor="String" Title="Enable call journaling" Default="True" />
+  </Parameters>
+  <Authentication Type="No" />
+  <Scenarios>
+
+    <!-- Caller-ID lookup: returns the GHL contact for a phone number -->
+    <Scenario Id="" Type="REST">
+      <Request SkipIf="" Url="[BridgeUrl]/api/3cx/lookup?key=[BridgeKey]&amp;number=[Number]" MessagePasses="0" RequestEncoding="UrlEncoded" RequestType="Get" ResponseType="Json" />
+      <Rules>
+        <Rule Type="Any">contactId</Rule>
+      </Rules>
+      <Variables>
+        <Variable Name="ContactID" Path="contactId"><Filter /></Variable>
+        <Variable Name="FirstName" Path="firstName"><Filter /></Variable>
+        <Variable Name="LastName" Path="lastName"><Filter /></Variable>
+        <Variable Name="CompanyName" Path="companyName"><Filter /></Variable>
+        <Variable Name="Email" Path="email"><Filter /></Variable>
+        <Variable Name="PhoneBusiness" Path="phone"><Filter /></Variable>
+        <Variable Name="ContactUrl" Path="contactUrl"><Filter /></Variable>
+      </Variables>
+      <Outputs AllowEmpty="false">
+        <Output Type="ContactID" Passes="0" Value="[ContactID]" />
+        <Output Type="FirstName" Passes="0" Value="[FirstName]" />
+        <Output Type="LastName" Passes="0" Value="[LastName]" />
+        <Output Type="CompanyName" Passes="0" Value="[CompanyName]" />
+        <Output Type="Email" Passes="0" Value="[Email]" />
+        <Output Type="PhoneBusiness" Passes="0" Value="[PhoneBusiness]" />
+        <Output Type="ContactUrl" Passes="0" Value="[ContactUrl]" />
+        <Output Type="EntityId" Passes="0" Value="[ContactID]" />
+        <Output Type="EntityType" Passes="0" Value="Contacts" />
+      </Outputs>
+    </Scenario>
+
+    <!-- Call journaling: one POST per external call when it ends -->
+    <Scenario Id="ReportCall" Type="REST">
+      <Request SkipIf="[IIf([ReportCallEnabled]!=True,True,False)]" Url="[BridgeUrl]/api/3cx/journal?key=[BridgeKey]" MessagePasses="0"
+               RequestContentType="application/json" RequestEncoding="Json" RequestType="Post" ResponseType="Json">
+        <PostValues Key="">
+          <Value Key="callType" Passes="1" Type="String">[CallType]</Value>
+          <Value Key="callDirection" Passes="1" Type="String">[CallDirection]</Value>
+          <Value Key="number" Passes="1" Type="String">[Number]</Value>
+          <Value Key="name" Passes="1" Type="String">[Name]</Value>
+          <Value Key="entityId" Passes="1" Type="String">[EntityId]</Value>
+          <Value Key="entityType" Passes="1" Type="String">[EntityType]</Value>
+          <Value Key="queueExtension" Passes="1" Type="String">[QueueExtension]</Value>
+          <Value Key="agent" Passes="1" Type="String">[Agent]</Value>
+          <Value Key="agentFirstName" Passes="1" Type="String">[AgentFirstName]</Value>
+          <Value Key="agentLastName" Passes="1" Type="String">[AgentLastName]</Value>
+          <Value Key="agentEmail" Passes="1" Type="String">[AgentEmail]</Value>
+          <Value Key="duration" Passes="1" Type="String">[Duration]</Value>
+          <Value Key="dateTime" Passes="1" Type="String">[DateTime]</Value>
+          <Value Key="callStartTimeUTCMillis" Passes="1" Type="String">[CallStartTimeUTCMillis]</Value>
+          <Value Key="callEstablishedTimeUTCMillis" Passes="1" Type="String">[CallEstablishedTimeUTCMillis]</Value>
+          <Value Key="callEndTimeUTCMillis" Passes="1" Type="String">[CallEndTimeUTCMillis]</Value>
+          <Value Key="recordingUrl" Passes="1" Type="String">[RecordingUrl]</Value>
+          <Value Key="summary" Passes="1" Type="String">[Summary]</Value>
+          <Value Key="transcription" Passes="1" Type="String">[Transcription]</Value>
+        </PostValues>
+      </Request>
+    </Scenario>
+
+  </Scenarios>
+</Crm>

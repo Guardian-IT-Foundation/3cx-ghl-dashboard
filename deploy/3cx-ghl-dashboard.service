@@ -1,0 +1,17 @@
+# systemd unit — copy to /etc/systemd/system/, then: systemctl enable --now 3cx-ghl-dashboard
+[Unit]
+Description=3CX to GoHighLevel call sync and dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=calls
+WorkingDirectory=/opt/3cx-ghl-dashboard
+ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning src/index.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+
+[Install]
+WantedBy=multi-user.target

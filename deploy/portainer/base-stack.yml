@@ -1,0 +1,98 @@
+# Base infrastructure: Traefik reverse proxy + Docker socket proxy + Portainer.
+# Deploy ONCE from the server shell (not from Portainer, since it runs Portainer itself):
+#   cd /opt/stack && docker compose -f base-stack.yml --env-file base.env up -d
+name: base
+
+services:
+  # Read-only, filtered access to the Docker API for Traefik (Traefik never touches the raw socket).
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1
+      NETWORKS: 1
+      SERVICES: 0
+      TASKS: 0
+      POST: 0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [socket]
+    security_opt: ["no-new-privileges:true"]
+
+  traefik:
+    image: traefik:v3.7
+    restart: unless-stopped
+    depends_on: [socket-proxy]
+    command:
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.http.tls.certresolver=le
+      - --entrypoints.websecure.http.middlewares=secure-headers@file
+      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=60s
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
+      - --providers.docker.endpoint=tcp://socket-proxy:2375
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=proxy
+      - --providers.file.directory=/dynamic
+      - --providers.file.watch=true
+      - --api.dashboard=true
+      - --log.level=INFO
+      - --accesslog=true
+      - --ping=true
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - letsencrypt:/letsencrypt
+      - ./dynamic:/dynamic:ro
+    networks: [proxy, socket]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--ping"]
+      interval: 30s
+    labels:
+      - traefik.enable=true
+      # Traefik dashboard: https://traefik.<your domain>, office IPs + password only
+      - traefik.http.routers.dashboard.rule=Host(`${TRAEFIK_HOST}`)
+      - traefik.http.routers.dashboard.entrypoints=websecure
+      - traefik.http.routers.dashboard.service=api@internal
+      - traefik.http.routers.dashboard.middlewares=admin-ips@file,dashboard-auth
+      - traefik.http.middlewares.dashboard-auth.basicauth.users=${TRAEFIK_DASHBOARD_USER}
+
+  portainer:
+    image: portainer/portainer-ce:lts
+    restart: unless-stopped
+    command: --admin-password-file=/run/secrets/portainer_admin_password
+    secrets: [portainer_admin_password]
+    ports:
+      - "9443:9443"      # LAN fallback (https://<vm-ip>:9443). Do NOT forward 9443 on your router.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer_data:/data
+    networks: [proxy]
+    security_opt: ["no-new-privileges:true"]
+    labels:
+      - traefik.enable=true
+      # Portainer UI: https://portainer.<your domain>, office IPs only (not published on any host port)
+      - traefik.http.routers.portainer.rule=Host(`${PORTAINER_HOST}`)
+      - traefik.http.routers.portainer.entrypoints=websecure
+      - traefik.http.routers.portainer.middlewares=admin-ips@file
+      - traefik.http.services.portainer.loadbalancer.server.port=9000
+
+volumes:
+  letsencrypt:
+  portainer_data:
+
+secrets:
+  portainer_admin_password:
+    file: ./portainer_admin_password      # plain-text password, chmod 600
+
+networks:
+  proxy:
+    name: proxy          # shared network every tenant stack joins
+  socket:
+    internal: true       # socket proxy is unreachable from tenants

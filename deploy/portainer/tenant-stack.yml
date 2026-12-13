@@ -1,0 +1,43 @@
+# One stack per tenant. In Portainer: Stacks → Add stack → Web editor → paste this file,
+# then fill in the variables under "Environment variables" (see tenant.env.example).
+# Each tenant gets its own container, its own database volume and its own HTTPS hostname.
+services:
+  app:
+    image: calls-dashboard:1.0
+    restart: unless-stopped
+    environment:
+      PUBLIC_URL: https://${DOMAIN}
+      TIMEZONE: ${TIMEZONE:-America/New_York}
+      DASHBOARD_USERS: ${DASHBOARD_USERS}
+      SESSION_SECRET: ${SESSION_SECRET}
+      BRIDGE_SECRET: ${BRIDGE_SECRET}
+      THREECX_FQDN: ${THREECX_FQDN}
+      THREECX_CLIENT_ID: ${THREECX_CLIENT_ID}
+      THREECX_CLIENT_SECRET: ${THREECX_CLIENT_SECRET}
+      GHL_PRIVATE_TOKEN: ${GHL_PRIVATE_TOKEN}
+      GHL_LOCATION_ID: ${GHL_LOCATION_ID}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_COMPANY_CONTEXT: ${AI_COMPANY_CONTEXT:-}
+      BRIDGE_ALLOWED_IPS: ${PBX_PUBLIC_IP:-}
+      DEMO_MODE: ${DEMO_MODE:-false}
+    volumes:
+      - data:/data
+    networks: [proxy]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 384m
+    cpus: 1.0
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.${TENANT}.rule=Host(`${DOMAIN}`)
+      - traefik.http.routers.${TENANT}.entrypoints=websecure
+      - traefik.http.services.${TENANT}.loadbalancer.server.port=8080
+
+volumes:
+  data:
+
+networks:
+  proxy:
+    external: true
