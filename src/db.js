@@ -182,6 +182,10 @@ addColumn('agents', 'ghl_sync', 'INTEGER DEFAULT 1');          // 0 = dashboard 
 export const DASHBOARD_ONLY_MSG = 'Not sent: this agent is set to dashboard only (Settings → Agents)';
 export const ghlSyncOn = (ext) => (db.prepare('SELECT ghl_sync FROM agents WHERE ext=?').get(String(ext))?.ghl_sync ?? 1) !== 0;
 addColumn('calls', 'vm', 'INTEGER DEFAULT 0');                 // voicemail left (see voicemail.js)
+addColumn('calls', 'starred', 'INTEGER DEFAULT 0');            // admin bookmark: flagged for review
+addColumn('calls', 'star_note', "TEXT DEFAULT ''");
+addColumn('calls', 'starred_by', "TEXT DEFAULT ''");
+addColumn('calls', 'starred_ms', 'INTEGER DEFAULT 0');
 addColumn('calls', 'vm_source', "TEXT DEFAULT ''");
 // Covering indexes: dashboard aggregates read only these narrow indexes, never the wide rows (raw 3CX data, transcripts).
 db.exec(`CREATE INDEX IF NOT EXISTS idx_calls_agg2 ON calls(local_date, agent_ext, direction, answered, vm, talk_sec, outcome, local_hour, number_e164, start_ms, ghl_status);

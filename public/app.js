@@ -37,6 +37,7 @@ const fmt = {
 };
 const safeUrl = (u) => /^https?:\/\//i.test(u || '') ? u : '';
 const OUTCOME = { connected: 'Connected', voicemail: 'Voicemail', no_answer: 'No answer', answered: 'Answered (in)', missed: 'Missed (in)' };
+const isAdmin = () => S.me?.role === 'admin';
 const outcomeOf = (c) => (c.vm ? 'voicemail' : c.outcome);
 const VM_SRC = { auto: 'detected from the transcript', ai: 'detected by AI review', agent: 'marked by the agent', manual: 'set manually' };
 const STATE = { talking: 'On a call', dialing: 'Dialing', ringing: 'Ringing', idle: 'Available', busy: 'Busy', offline: 'Offline', unknown: 'No live data' };
@@ -173,9 +174,9 @@ function shell() {
   const links = role === 'agent'
     ? [['/me', 'My Day'], ['/dial', 'Dialer'], ['/library', 'Best calls'], [`/agent/${S.me.ext}`, 'My calls']]
     : [['/', 'Team'], ['/owner', 'Owner'], ['/calls', 'All calls'], ['/coaching', 'Coaching'], ['/library', 'Best calls'], ['/ramp', 'New hires'], ['/numbers', 'Caller IDs'], ['/compliance', 'Compliance'],
-       ...(S.me?.ext ? [['/dial', 'Dialer']] : []), ...(role === 'admin' ? [['/settings', 'Settings']] : [])];
+       ...(S.me?.ext ? [['/dial', 'Dialer']] : []), ...(role === 'admin' ? [['/review', '★ Review'], ['/settings', 'Settings']] : [])];
   const active = (path) => path === '/' ? (r.path === '/' || r.path === '') : r.path.startsWith(path) || (path === '/coaching' && r.path.startsWith('/report'));
-  const noRange = ['/me', '/dial', '/library', '/ramp', '/numbers', '/compliance', '/settings'].some(x => r.path.startsWith(x)) || r.path.startsWith('/report');
+  const noRange = ['/me', '/dial', '/library', '/ramp', '/numbers', '/compliance', '/settings', '/review'].some(x => r.path.startsWith(x)) || r.path.startsWith('/report');
   app.innerHTML = `
   <header class="topbar">
     <div class="brand"><span class="logo">${ICON.talking.replace('currentColor', '#fff').replace('<svg', '<svg width="16" height="16"')}</span>${esc(S.me?.brand || 'Sales')} <span class="tiny" style="font-weight:500">Sales</span></div>
@@ -482,7 +483,7 @@ function setTableFilter(tkey, r, ext, f) {
 
 async function viewCalls(main, r, quiet) {
   const tkey = 'calls';
-  const fromUrl = Object.fromEntries([...r.q.entries()].filter(([k]) => ['direction', 'outcome', 'hour', 'ghl', 'rec', 'number', 'agent', 'q', 'sort'].includes(k)));
+  const fromUrl = Object.fromEntries([...r.q.entries()].filter(([k]) => ['direction', 'outcome', 'hour', 'ghl', 'rec', 'starred', 'number', 'agent', 'q', 'sort'].includes(k)));
   if (!quiet) S.table[tkey] = { ...fromUrl };
   if (!quiet || !$('#calls')) {
     main.innerHTML = `<h1>All calls</h1><div class="sub">${esc(rangeLabel(r))}</div>
@@ -494,7 +495,7 @@ async function viewCalls(main, r, quiet) {
 async function renderCallsTable(el, r, tkey, fixed = {}, showAgent = !fixed.agent) {
   const st = (S.table[tkey] ||= {});
   const q = new URLSearchParams({ from: r.from, to: r.to, limit: 50, offset: st.offset || 0, sort: st.sort || 'start', dir: st.dir || 'desc', ...fixed });
-  for (const k of ['direction', 'outcome', 'hour', 'ghl', 'rec', 'number', 'agent', 'q']) if (st[k] !== undefined && st[k] !== '' && !fixed[k]) q.set(k, st[k]);
+  for (const k of ['direction', 'outcome', 'hour', 'ghl', 'rec', 'starred', 'number', 'agent', 'q']) if (st[k] !== undefined && st[k] !== '' && !fixed[k]) q.set(k, st[k]);
   const [d, agents] = await Promise.all([api(`/api/calls?${q}`), showAgent ? api(`/api/overview?${rangeQS(r)}`).then(o => o.agents) : Promise.resolve([])]);
   const chips = [];
   if (st.hour !== undefined && st.hour !== '') chips.push(['hour', `Hour: ${((+st.hour + 11) % 12) + 1}${+st.hour < 12 ? 'am' : 'pm'}`]);
@@ -507,6 +508,7 @@ async function renderCallsTable(el, r, tkey, fixed = {}, showAgent = !fixed.agen
       <select data-f="direction"><option value="">In + out</option><option value="outbound" ${st.direction === 'outbound' ? 'selected' : ''}>Outbound</option><option value="inbound" ${st.direction === 'inbound' ? 'selected' : ''}>Inbound</option></select>
       <select data-f="outcome"><option value="">Any outcome</option>${[['connected', 'Connected'], ['voicemail', 'Voicemail'], ['no_answer', 'No answer'], ['conversation', 'Conversations'], ['answered', 'Answered (in)'], ['missed', 'Missed (in)']].map(([v, l]) => `<option value="${v}" ${st.outcome === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <select data-f="ghl"><option value="">Any GHL status</option>${[['synced', 'In GHL'], ['pending', 'Queued'], ['failed', 'Failed'], ['skipped', 'Not sent']].map(([v, l]) => `<option value="${v}" ${st.ghl === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      ${isAdmin() ? `<select data-f="starred" aria-label="Starred"><option value="">All calls</option><option value="1" ${st.starred === '1' ? 'selected' : ''}>★ Starred for review</option></select>` : ''}
       <select data-f="rec"><option value="">Any recording</option><option value="1" ${st.rec === '1' ? 'selected' : ''}>Has recording</option><option value="0" ${st.rec === '0' ? 'selected' : ''}>No recording</option></select>
       <input data-f="q" type="search" placeholder="Search number or name" value="${esc(st.q || '')}">
       ${chips.map(([k, l]) => `<span class="chip">${esc(l)} <button data-clear="${k}" aria-label="Remove filter">✕</button></span>`).join('')}
@@ -514,8 +516,9 @@ async function renderCallsTable(el, r, tkey, fixed = {}, showAgent = !fixed.agen
       <a class="btn small" href="/api/calls.csv?${q}">Export CSV</a>
     </div>
     <div class="tablewrap"><table>
-      <thead><tr>${sortTh('start', 'When')}${showAgent ? sortTh('agent', 'Agent') : ''}<th>Dir</th>${sortTh('outcome', 'Outcome')}${sortTh('number', 'Number')}<th>Contact</th>${sortTh('ring', 'Ring', 'r')}${sortTh('talk', 'Talk', 'r')}<th>Extras</th><th>GHL</th></tr></thead>
-      <tbody>${d.rows.map(c => `<tr data-id="${c.id}">
+      <thead><tr>${isAdmin() ? '<th class="star-col" aria-label="Starred"></th>' : ''}${sortTh('start', 'When')}${showAgent ? sortTh('agent', 'Agent') : ''}<th>Dir</th>${sortTh('outcome', 'Outcome')}${sortTh('number', 'Number')}<th>Contact</th>${sortTh('ring', 'Ring', 'r')}${sortTh('talk', 'Talk', 'r')}<th>Extras</th><th>GHL</th></tr></thead>
+      <tbody>${d.rows.map(c => `<tr data-id="${c.id}"${c.starred ? ' class="is-starred"' : ''}>
+        ${isAdmin() ? `<td class="star-col"><button class="star ${c.starred ? 'on' : ''}" data-star="${c.id}" aria-pressed="${c.starred ? 'true' : 'false'}" title="${c.starred ? esc(c.star_note || 'Starred for review') + ' (click to remove)' : 'Star for review'}" aria-label="${c.starred ? 'Remove star' : 'Star for review'}">${c.starred ? '★' : '☆'}</button></td>` : ''}
         <td class="num">${fmt.dt(c.start_ms)}</td>
         ${showAgent ? `<td>${esc(c.agent_name)}</td>` : ''}
         <td class="tiny">${c.direction === 'outbound' ? 'Out' : 'In'}</td>
@@ -525,7 +528,7 @@ async function renderCallsTable(el, r, tkey, fixed = {}, showAgent = !fixed.agen
         <td class="r num">${c.ring_sec ? c.ring_sec + 's' : '—'}</td>
         <td class="r num">${c.talk_sec ? fmt.dur(c.talk_sec) : '—'}</td>
         <td class="tiny">${c.has_recording ? '🎧 ' : ''}${c.has_summary ? '📝' : ''}</td>
-        <td>${syncPill(c.ghl_status)}</td></tr>`).join('') || `<tr><td colspan="10" class="empty">No calls match.</td></tr>`}</tbody>
+        <td>${syncPill(c.ghl_status)}</td></tr>`).join('') || `<tr><td colspan="11" class="empty">No calls match.</td></tr>`}</tbody>
     </table></div>
     <div class="pager"><span>${d.total ? `${off + 1}–${Math.min(off + 50, d.total)} of ${fmt.n(d.total)}` : ''}</span>
       <button class="btn small" data-page="-1" ${off <= 0 ? 'disabled' : ''}>‹ Prev</button><button class="btn small" data-page="1" ${off + 50 >= d.total ? 'disabled' : ''}>Next ›</button></div>`;
@@ -535,6 +538,19 @@ async function renderCallsTable(el, r, tkey, fixed = {}, showAgent = !fixed.agen
     if (inp.tagName === 'INPUT') { let t; inp.oninput = () => { clearTimeout(t); t = setTimeout(h, 350); }; } else inp.onchange = h;
   });
   el.querySelectorAll('[data-clear]').forEach(b => b.onclick = () => { delete st[b.dataset.clear]; st.offset = 0; rerender(); });
+  el.querySelectorAll('[data-star]').forEach(b => b.onclick = async (e) => {
+    e.stopPropagation();                                   // don't open the call
+    const on = !b.classList.contains('on');
+    b.classList.toggle('on', on); b.textContent = on ? '★' : '☆'; b.setAttribute('aria-pressed', String(on)); b.closest('tr').classList.toggle('is-starred', on);
+    try {
+      await api(`/api/calls/${b.dataset.star}/star`, { method: 'POST', body: JSON.stringify({ starred: on }) });
+      // In the Starred view, an unstarred call leaves the list right away.
+      if (!on && st.starred === '1') {
+        const tr = b.closest('tr'); tr.classList.add('leaving');
+        setTimeout(() => { tr.remove(); if (!el.querySelector('tbody tr[data-id]')) scheduleRefresh(0); }, 250);
+      }
+    } catch { b.classList.toggle('on', !on); b.textContent = on ? '☆' : '★'; }
+  });
   el.querySelectorAll('[data-sort]').forEach(th => th.onclick = () => { const k = th.dataset.sort; st.dir = (st.sort || 'start') === k && (st.dir || 'desc') === 'desc' ? 'asc' : 'desc'; st.sort = k; rerender(); });
   el.querySelectorAll('[data-page]').forEach(b => b.onclick = () => { st.offset = Math.max(0, off + 50 * +b.dataset.page); rerender(); });
   el.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => openDrawer(tr.dataset.id));
@@ -734,6 +750,12 @@ async function openDrawer(id, quiet = false) {
       <div class="sub">${esc(c.contact_name || '')}</div></div>
       <span class="spacer"></span><button class="btn small" id="dclose" aria-label="Close">✕</button>
     </div>
+    ${isAdmin() ? `<div class="review ${c.starred ? 'on' : ''}">
+      <button class="star big ${c.starred ? 'on' : ''}" id="dstar" aria-pressed="${c.starred ? 'true' : 'false'}">${c.starred ? '★ Starred for review' : '☆ Star for review'}</button>
+      ${c.starred ? `<span class="tiny">by ${esc(c.starred_by || '')} · ${fmt.dt(c.starred_ms)}</span>
+        <textarea id="dstarnote" rows="2" placeholder="Note for the review (e.g. Discuss pricing objection with Matt)">${esc(c.star_note || '')}</textarea>
+        <div class="row-actions" style="margin-top:4px"><button class="btn small" id="dstarsave">Save note</button></div>` : ''}
+    </div>` : ''}
     ${(c.recording_id || c.recording_file || c.recording_url) ? `<div class="rec">
       <audio controls preload="metadata" src="/api/calls/${c.id}/recording" id="daudio"></audio>
       <div class="rec-row tiny"><span id="drecmsg">Call recording</span><span class="spacer"></span>
@@ -770,6 +792,8 @@ async function openDrawer(id, quiet = false) {
   dw.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => openDrawer(tr.dataset.id));
   bindAiSection(c, id);
   bindPlayer(dw, keepAudio);
+  const sb = $('#dstar'); if (sb) sb.onclick = async () => { sb.disabled = true; await api(`/api/calls/${id}/star`, { method: 'POST', body: JSON.stringify({ starred: !c.starred }) }); openDrawer(id, true); scheduleRefresh(50); };
+  const ss = $('#dstarsave'); if (ss) ss.onclick = async () => { ss.disabled = true; await api(`/api/calls/${id}/star`, { method: 'POST', body: JSON.stringify({ starred: true, note: $('#dstarnote').value }) }); F.toast('Note saved', 'good'); ss.disabled = false; };
   const vb = $('#dvm'); if (vb) vb.onclick = async () => { vb.disabled = true; await api(`/api/calls/${id}/voicemail`, { method: 'POST', body: JSON.stringify({ vm: vb.dataset.vm === '1' }) }); openDrawer(id, true); };
   F.drawerExtras(dw, c, id);
 }

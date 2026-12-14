@@ -11,7 +11,7 @@ const del = (url) => api(url, { method: 'DELETE' });
 const card = (title, body, sub = '') => `<div class="card"><div class="hd"><h2>${title}</h2>${sub ? `<span class="sub">${sub}</span>` : ''}</div><div class="bd">${body}</div></div>`;
 const empty = (msg) => `<div class="empty">${msg}</div>`;
 const isStaff = () => ['admin', 'manager'].includes(S.me?.role);
-function toast(msg, kind = '') {
+export function toast(msg, kind = '') {
   let t = $('#toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); }
   t.className = `toast show ${kind}`; t.textContent = msg; clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 3500);
 }
@@ -59,6 +59,37 @@ async function viewOwner(main, r) {
   bindGo(main);
 }
 const rangeText = (r) => r.from === r.to ? r.from : `${r.from} → ${r.to}`;
+
+// ================================================================ Review (admin): calls starred for follow-up
+async function viewReview(main) {
+  const rows = await api('/api/review');
+  const OUT = { connected: 'Connected', no_answer: 'No answer', answered: 'Answered (in)', missed: 'Missed (in)' };
+  main.innerHTML = `
+    <h1>★ Review</h1><div class="sub">Calls starred for review, newest first. Star any call from All calls or an agent’s page; click the star here to clear it.</div>
+    ${!rows.length ? `<div style="margin-top:14px">${empty('Nothing to review. Click the ☆ next to any call in All calls to add it here.')}</div>` : `
+    <div class="review-list">${rows.map(c => `
+      <div class="card review-item" data-id="${c.id}" tabindex="0" role="button" aria-label="Open call">
+        <button class="star on" data-unstar="${c.id}" title="Done reviewing: remove star" aria-label="Remove star">★</button>
+        <div class="ri-main">
+          <div class="ri-hd"><b>${esc(c.contact_name || fmt.phone(c.number_e164) || 'Unknown caller')}</b>
+            <span class="tiny">${esc(c.agent_name)} · ${c.direction === 'outbound' ? 'Outbound' : 'Inbound'} · ${fmt.dt(c.start_ms)} · ${c.vm ? 'Voicemail' : esc(OUT[c.outcome] || c.outcome)}${c.talk_sec ? ' · ' + fmt.dur(c.talk_sec) : ''}${c.has_recording ? ' · 🎧' : ''}</span></div>
+          ${c.star_note ? `<div class="ri-note">${esc(c.star_note)}</div>` : '<div class="tiny">No note yet. Open the call to add one.</div>'}
+          ${c.summary ? `<div class="ri-sum">${esc(c.summary)}</div>` : ''}
+          <div class="tiny">Starred by ${esc(c.starred_by)} · ${fmt.dt(c.starred_ms)}${c.interest_end != null ? ` · Interest ${c.interest_start} → ${c.interest_end}` : ''}</div>
+        </div>
+      </div>`).join('')}</div>`}`;
+  main.querySelectorAll('.review-item').forEach(el => {
+    el.onclick = (e) => { if (!e.target.closest('[data-unstar]')) openDrawer(el.dataset.id); };
+    el.onkeydown = (e) => { if (e.key === 'Enter' && !e.target.closest('[data-unstar]')) openDrawer(el.dataset.id); };
+  });
+  main.querySelectorAll('[data-unstar]').forEach(b => b.onclick = (e) => busy(b, async () => {
+    e.stopPropagation();
+    await post(`/api/calls/${b.dataset.unstar}/star`, { starred: false });
+    const item = b.closest('.review-item'); item.classList.add('leaving');
+    setTimeout(() => { item.remove(); if (!main.querySelector('.review-item')) scheduleRefresh(0); }, 250);
+    toast('Removed from Review', 'good');
+  }));
+}
 
 // ================================================================ My Day (agent home)
 async function viewMe(main, r, quiet) {
@@ -405,7 +436,7 @@ async function viewTv(main) {
   clearInterval(viewTv._r); viewTv._r = setInterval(() => { if (location.hash.startsWith('#/tv')) scheduleRefresh(0); else clearInterval(viewTv._r); }, 60000);
 }
 
-export const VIEWS = { owner: viewOwner, me: viewMe, dial: viewDial, library: viewLibrary, ramp: viewRamp, numbers: viewNumbers, compliance: viewCompliance, settings: viewSettings, tv: viewTv };
+export const VIEWS = { review: viewReview, owner: viewOwner, me: viewMe, dial: viewDial, library: viewLibrary, ramp: viewRamp, numbers: viewNumbers, compliance: viewCompliance, settings: viewSettings, tv: viewTv };
 
 // ---- live hooks called by app.js
 export function onDisposition(e) {

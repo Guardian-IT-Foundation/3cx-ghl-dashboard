@@ -240,6 +240,7 @@ function callListData(qs, range) {
   if (qs.get('date')) { conds.push('local_date = ?'); p.push(qs.get('date')); }
   if (qs.get('ghl')) { conds.push('ghl_status = ?'); p.push(qs.get('ghl')); }
   if (qs.get('number')) { conds.push('number_e164 = ?'); p.push(qs.get('number')); }
+  if (qs.get('starred') === '1') conds.push('starred = 1');
   if (qs.get('rec') === '1') conds.push("(recording_url <> '' OR recording_id <> '' OR recording_file <> '')");
   if (qs.get('rec') === '0') conds.push("recording_url = '' AND recording_id = '' AND recording_file = ''");
   if (qs.get('q')) {
@@ -253,7 +254,7 @@ function callListData(qs, range) {
   const limit = Math.min(500, Math.max(1, parseInt(qs.get('limit') || '50', 10)));
   const offset = Math.max(0, parseInt(qs.get('offset') || '0', 10));
   const total = db.prepare(`SELECT COUNT(*) n FROM calls WHERE ${w}`).get(...p).n;
-  const rows = db.prepare(`SELECT id, agent_ext, direction, outcome, answered, vm, vm_source, number_e164, contact_name, start_ms, ring_sec, talk_sec,
+  const rows = db.prepare(`SELECT id, agent_ext, direction, outcome, answered, vm, vm_source, starred, star_note, number_e164, contact_name, start_ms, ring_sec, talk_sec,
       (recording_url <> '' OR recording_id <> '' OR recording_file <> '') has_recording, summary <> '' has_summary, ghl_status, ghl_contact_id, source
     FROM calls WHERE ${w} ORDER BY ${sort} ${dir}, id DESC LIMIT ? OFFSET ?`).all(...p, limit, offset);
   const names = new Map(listAgents().map(a => [a.ext, a.name]));

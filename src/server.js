@@ -20,7 +20,7 @@ import { findContactByPhone, contactUrl, ghlConfigured, retryCall, retryAllFaile
 import { aiAvailable, analyzeCall, getAnalysis, queueAnalysis, coachingStats, createReport, listReports, getReport, SKILLS } from './ai.js';
 import { presence } from './threecx.js';
 import { bus } from './bus.js';
-import { invalidate } from './cache.js';
+import { invalidate, invalidateNow } from './cache.js';
 import { serveRecording } from './recordings.js';
 import { setVoicemail } from './voicemail.js';
 import { ownerMetrics } from './business.js';
@@ -201,7 +201,8 @@ export function createServer() {
         if ((m = /^\/api\/agents\/([\w-]{1,20})$/.exec(p))) { need(staff || m[1] === user.ext); const d = agentDetail(m[1], range); return d ? send(req, res, 200, d) : send(req, res, 404, { error: 'agent not found' }); }
         if (p === '/api/calls' || p === '/api/calls.csv') {
           const qs = new URLSearchParams(url.searchParams); if (!staff) qs.set('agent', user.ext);
-          if (p === '/api/calls') return send(req, res, 200, callList(qs, range));
+          if (!admin) qs.delete('starred');                       // stars are an admin-only review tool
+          if (p === '/api/calls') { const d = callList(qs, range); return send(req, res, 200, admin ? d : { ...d, rows: d.rows.map(({ starred, star_note, ...r }) => r) }); }
           return send(req, res, 200, exportCsv(qs, range), { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="calls-${range.from}-to-${range.to}.csv"` });
         }
         if ((m = /^\/api\/calls\/(\d+)\/recording$/.exec(p)) && !post) {
@@ -209,6 +210,25 @@ export function createServer() {
           need(staff || c.agent_ext === user.ext || inLibrary(c.id));
           try { return await serveRecording(req, res, c.id, SECURITY_HEADERS); }
           catch (e) { return send(req, res, e.status || 502, { error: e.message }); }
+        }
+        if (p === '/api/review' && !post) {
+          need(admin);
+          const names = new Map(listAgents().map(a => [a.ext, a.name]));
+          const rows = db.prepare(`SELECT c.id, c.agent_ext, c.direction, c.outcome, c.vm, c.number_e164, c.contact_name, c.start_ms, c.talk_sec, c.star_note, c.starred_by, c.starred_ms,
+              (c.recording_url <> '' OR c.recording_id <> '' OR c.recording_file <> '') has_recording, json_extract(a.data, '$.summary') summary, a.interest_start, a.interest_end
+            FROM calls c LEFT JOIN call_analysis a ON a.call_id = c.id AND a.status = 'done' WHERE c.starred = 1 ORDER BY c.starred_ms DESC LIMIT 500`).all();
+          return send(req, res, 200, rows.map(r => ({ ...r, agent_name: names.get(r.agent_ext) || `Ext ${r.agent_ext}` })));
+        }
+        if ((m = /^\/api\/calls\/(\d+)\/star$/.exec(p)) && post) {
+          need(admin);
+          const c = getCall(m[1]); if (!c) return send(req, res, 404, { error: 'call not found' });
+          const b = await body(), on = b.starred === undefined ? Boolean(c.starred) : Boolean(b.starred);
+          const note = b.note === undefined ? (on ? c.star_note : '') : String(b.note).slice(0, 1000);
+          db.prepare('UPDATE calls SET starred=?, star_note=?, starred_by=?, starred_ms=? WHERE id=?')
+            .run(on ? 1 : 0, on ? note : '', on ? (c.starred ? c.starred_by : user.name || user.username) : '', on ? (c.starred ? c.starred_ms : Date.now()) : 0, c.id);
+          invalidateNow(c.local_date);                                                 // show the change immediately, no cache grace
+          bus.emit('call', { id: c.id, agent_ext: c.agent_ext, inserted: false });   // refresh lists for everyone viewing
+          return send(req, res, 200, { starred: on, note: on ? note : '' });
         }
         if ((m = /^\/api\/calls\/(\d+)\/voicemail$/.exec(p)) && post) {
           const c = getCall(m[1]); if (!c) return send(req, res, 404, { error: 'call not found' });
@@ -222,6 +242,7 @@ export function createServer() {
           if (post && m[2] === 'retry') { retryCall(m[1]); return send(req, res, 200, { ok: true }); }
           if (post && m[2] === 'analyze') { if (!aiAvailable()) return send(req, res, 400, { error: 'AI is not configured' }); return send(req, res, 200, await analyzeCall(m[1])); }
           const d = callDetail(m[1]);
+          if (d && !admin) { delete d.starred; delete d.star_note; delete d.starred_by; delete d.starred_ms; }
           if (!staff && c.agent_ext !== user.ext) { d.number_e164 = ''; d.number_raw = ''; d.contact_name = ''; d.history = []; d.contactUrl = ''; d.ghl_contact_id = ''; } // library view: no prospect contact details
           return send(req, res, 200, { ...d, analysis: getAnalysis(m[1]) });
         }

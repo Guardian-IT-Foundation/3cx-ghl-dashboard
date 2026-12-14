@@ -39,6 +39,11 @@ export function invalidate(date) {
   for (const e of store.values()) if (!date || (date >= e.lo && date <= e.hi)) e.dirty = true;
 }
 
+/** Drop results covering `date` right away (no grace period): for changes a person just made and expects to see. */
+export function invalidateNow(date) {
+  for (const [k, e] of store) if (!date || (date >= e.lo && date <= e.hi)) store.delete(k);
+}
+
 export const cacheStats = () => ({ entries: store.size });
 
 const dateOfCall = db.prepare('SELECT local_date FROM calls WHERE id=?');

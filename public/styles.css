@@ -330,3 +330,28 @@ main.tv { padding: 28px 36px; min-height: 100vh; }
 .ck { font-size: 12px; padding: 2px 9px; border-radius: 999px; font-weight: 600; }
 .ck.yes { color: var(--good-text); background: color-mix(in srgb, var(--good) 12%, transparent); }
 .ck.no { color: var(--text-tertiary); background: var(--surface-2); }
+
+/* admin review stars */
+th.star-col, td.star-col { width: 34px; padding-right: 0 !important; }
+.star { background: none; border: 0; cursor: pointer; font-size: 18px; line-height: 1; color: var(--text-tertiary); padding: 2px 4px; border-radius: 6px; }
+.star:hover, .star:focus-visible { color: #d69e00; background: color-mix(in srgb, #f5b400 12%, transparent); outline: none; }
+.star.on { color: #e0a800; }
+tr.is-starred td { background: color-mix(in srgb, #f5b400 6%, transparent); }
+.review { margin: 12px 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.review.on { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, #f5b400 9%, transparent); }
+.review textarea { flex-basis: 100%; }
+.star.big { font-size: 14px; font-weight: 600; border: 1px solid var(--border); padding: 5px 10px; background: var(--surface-1); color: var(--text-secondary); }
+.star.big.on { color: #a77a00; border-color: #e0a800; }
+@media (prefers-color-scheme: dark) { .star.big.on { color: #f5c542; } }
+tr.leaving { opacity: 0; transition: opacity .25s; }
+
+/* review tab */
+.review-list { display: grid; gap: 10px; margin-top: 14px; }
+.review-item { display: flex; gap: 10px; padding: 14px 16px; cursor: pointer; align-items: flex-start; transition: opacity .25s; }
+.review-item:hover, .review-item:focus-visible { border-color: #e0a800; outline: none; }
+.review-item.leaving { opacity: 0; }
+.review-item .star { font-size: 22px; margin-top: -2px; }
+.ri-main { display: grid; gap: 5px; min-width: 0; flex: 1; }
+.ri-hd { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.ri-note { padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, #f5b400 10%, transparent); font-size: 14px; }
+.ri-sum { font-size: 13px; color: var(--text-secondary); line-height: 1.45; }
