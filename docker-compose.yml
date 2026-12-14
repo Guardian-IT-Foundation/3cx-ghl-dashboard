@@ -36,14 +36,14 @@ services:
       AI_COMPANY_CONTEXT: ${AI_COMPANY_CONTEXT:-}
       AI_PROVIDER: ${AI_PROVIDER:-ollama}
       AI_BASE_URL: ${AI_BASE_URL:-http://ollama:11434}
-      AI_MODEL: ${AI_MODEL:-qwen3:8b}
+      AI_MODEL: ${AI_MODEL:-qwen3:14b}
       AI_CONCURRENCY: ${AI_CONCURRENCY:-1}
       AI_CONTEXT_TOKENS: ${AI_CONTEXT_TOKENS:-16384}
       AI_MAX_CALLS_PER_DAY: ${AI_MAX_CALLS_PER_DAY:-500}
       STT_ENABLED: ${STT_ENABLED:-true}
       STT_BASE_URL: ${STT_BASE_URL:-http://speaches:8000/v1}
       STT_API_KEY: ${STT_API_KEY:-}
-      STT_MODEL: ${STT_MODEL:-Systran/faster-distil-whisper-small.en}
+      STT_MODEL: ${STT_MODEL:-Systran/faster-whisper-large-v3}
       STT_LANGUAGE: ${STT_LANGUAGE:-en}
       XAPI_PUSH_TO_GHL: ${XAPI_PUSH_TO_GHL:-true}
     volumes:
@@ -61,17 +61,20 @@ services:
       - traefik.http.services.calls.loadbalancer.server.port=8080
 
   # Free self-hosted call transcription (Whisper via Speaches). Not exposed outside the stack.
-  # The model downloads automatically the first time (~500 MB) and is kept in the stt-models volume.
+  # The model downloads automatically the first time (~3 GB) and is kept in the stt-models volume.
   speaches:
     image: ghcr.io/speaches-ai/speaches:latest-cpu
     restart: unless-stopped
+    environment:
+      WHISPER__COMPUTE_TYPE: int8     # full-size model at a fraction of the CPU/RAM; same accuracy for practical use
+      STT_MODEL_TTL: -1               # keep the model loaded (no reload delay between calls)
     volumes:
       - stt-models:/home/ubuntu/.cache/huggingface/hub
     networks: [ai]
     security_opt: ["no-new-privileges:true"]
 
   # Free local AI for call sentiment & coaching (Ollama). Not exposed outside the stack.
-  # The model downloads automatically the first time (qwen3:8b is about 5 GB) and is kept in the ai-models volume.
+  # The model downloads automatically the first time (qwen3:14b is about 9 GB) and is kept in the ai-models volume.
   ollama:
     image: ollama/ollama:latest
     restart: unless-stopped

@@ -8,6 +8,7 @@ import { db, getCall, listAgents, getAgent } from './db.js';
 import { bus } from './bus.js';
 import { cached } from './cache.js';
 import { hasRecording } from './recordings.js';
+import { getSettings } from './settings.js';
 import { log, warn, sleep, todayLocal, fmtDur } from './util.js';
 
 const A = config.ai;
@@ -226,8 +227,17 @@ function parseJson(t) {
 const ANALYST_SYSTEM = () => `You are an expert B2B outbound sales coach reviewing recorded phone calls to find training opportunities.
 Score honestly and specifically; cite what was actually said. Judge the agent, not the prospect.
 "Caller interest" means the prospect's buying interest. Coaching tips must be concrete and include words the agent can say.
-The transcript may lack speaker labels; infer speakers from context (the agent is the one selling).
+The transcript may lack speaker labels; infer speakers from context (the agent is the one selling). Lines may be timestamped [m:ss]; a new line often means the other person is speaking.
+Phone audio can be imperfect: if a word looks mis-transcribed, judge by the obvious meaning and don't penalize the agent for transcription errors.
 ${A.companyContext ? `About the company and the goal of these calls: ${A.companyContext}` : ''}`;
+
+// One timestamped line per spoken segment helps the model follow the back-and-forth (who said what).
+function transcriptForAi(c) {
+  let segs = []; try { segs = JSON.parse(c.transcript_segments || '[]'); } catch {}
+  if (!segs.length) return c.transcription;
+  const ts = (x) => `${Math.floor(x / 60)}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
+  return segs.map(([st, , t]) => `[${ts(st)}] ${t}`).join('\n');
+}
 
 export function eligible(c) {
   return c && c.transcription && c.transcription.length >= 80 && c.talk_sec >= A.minTalkSeconds;
@@ -242,7 +252,7 @@ function analysisUser(c) {
 ${c.summary ? `- 3CX summary: ${c.summary}\n` : ''}
 Transcript:
 """
-${c.transcription.slice(0, 60000)}
+${transcriptForAi(c).slice(0, 60000)}
 """`;
 }
 
@@ -266,7 +276,7 @@ const clamp = (v, lo, hi) => (v == null || !Number.isFinite(+v)) ? null : Math.m
 export async function analyzeCall(id) {
   let c = getCall(id);
   if (!c) throw new Error('Call not found');
-  if (!c.transcription && A.stt.enabled && hasRecording(c)) c = await transcribe(c);
+  if (needsTranscript(c)) c = await transcribe(c);
   if (!eligible(c)) {
     db.prepare(`INSERT INTO call_analysis(call_id, agent_ext, local_date, status, error) VALUES(?,?,?,?,?) ON CONFLICT(call_id) DO UPDATE SET status='skipped', error=excluded.error`)
       .run(c.id, c.agent_ext, c.local_date, 'skipped', c.transcription ? `Shorter than ${A.minTalkSeconds}s of talk` : 'No transcript (turn on 3CX transcription or STT_ENABLED)');
@@ -311,6 +321,29 @@ function ensureSttModel() {
   return sttReady;
 }
 
+// A short vocabulary hint (company and product names) fixes the words Whisper mishears most.
+// Kept brief on purpose: long prompts make Whisper invent text.
+function sttHint() {
+  if (A.stt.prompt) return A.stt.prompt.slice(0, 300);
+  const brand = getSettings().brandName || '';
+  return `Sales call${brand ? ` from ${brand}` : ''}. 3CX, VoIP, GoHighLevel.`;
+}
+
+// Whisper's known failure modes: repeating a line over and over, and inventing text after the audio ends.
+function cleanSegments(d) {
+  const dur = Number(d.duration) || Infinity;
+  const out = [];
+  for (const x of Array.isArray(d.segments) ? d.segments : []) {
+    const t = String(x.text || '').trim();
+    if (!t || x.start > dur + 1) continue;
+    const prev = out[out.length - 1], prev2 = out[out.length - 2];
+    if (prev && prev[2].toLowerCase() === t.toLowerCase() && prev2 && prev2[2].toLowerCase() === t.toLowerCase()) continue; // 3rd+ repeat
+    out.push([Math.round(x.start * 10) / 10, Math.round(x.end * 10) / 10, t]);
+  }
+  return out;
+}
+const needsTranscript = (c) => A.stt.enabled && hasRecording(c) && (!c.transcription || c.transcript_model !== A.stt.model);
+
 async function transcribe(c) {
   await ensureSttModel();
   const { recordingBlob } = await import('./recordings.js');
@@ -319,6 +352,8 @@ async function transcribe(c) {
   form.append('file', audio.blob, audio.name);
   form.append('model', A.stt.model);
   if (A.stt.language) form.append('language', A.stt.language);
+  form.append('temperature', '0');                     // most literal transcription
+  const hint = sttHint(); if (hint) form.append('prompt', hint);
   const t0 = Date.now();
   const post = async (fmt) => {
     const f = new FormData(); for (const [k, v] of form.entries()) f.append(k, v);
@@ -329,8 +364,9 @@ async function transcribe(c) {
   if (res.status === 400) res = await post('json');           // some models only return plain text
   const d = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`Transcription failed: ${res.status} ${JSON.stringify(d).slice(0, 200)}`);
-  const segments = Array.isArray(d.segments) ? d.segments.map(x => [Math.round(x.start * 10) / 10, Math.round(x.end * 10) / 10, String(x.text || '').trim()]).filter(x => x[2]) : [];
-  db.prepare('UPDATE calls SET transcription=?, transcript_segments=? WHERE id=?').run(String(d.text || '').trim(), segments.length ? JSON.stringify(segments) : '', c.id);
+  const segments = cleanSegments(d);
+  const text = segments.length ? segments.map(x => x[2]).join(' ') : String(d.text || '').trim();
+  db.prepare('UPDATE calls SET transcription=?, transcript_segments=?, transcript_model=? WHERE id=?').run(text, segments.length ? JSON.stringify(segments) : '', A.stt.model, c.id);
   log('ai', `call #${c.id}: transcribed ${fmtDur(c.talk_sec)} of audio in ${Math.round((Date.now() - t0) / 1000)}s`);
   bus.emit('transcript', { call_id: c.id, agent_ext: c.agent_ext });
   return getCall(c.id);
@@ -359,6 +395,19 @@ export function queueAnalysis({ from, to, agent, ids, force = false }) {
 
 function analyzedToday() {
   return db.prepare(`SELECT COUNT(*) n FROM call_analysis WHERE status='done' AND analyzed_ms >= ? AND model <> 'demo-simulator'`).get(Date.parse(todayLocal() + 'T00:00:00')).n;
+}
+
+// Always the best model: when the speech or AI model changes, recent calls are redone automatically
+// in the background (last 14 days, newest first). New calls have higher IDs, so they're still processed first.
+function upgradeRecentCalls() {
+  const since = Date.now() - 14 * 86400000, ids = new Set();
+  if (A.stt.enabled) for (const r of db.prepare(`SELECT id FROM calls WHERE start_ms > ? AND talk_sec >= ? AND (recording_id <> '' OR recording_file <> '' OR recording_url <> '')
+      AND transcript_model <> ? ORDER BY id DESC LIMIT 400`).all(since, A.minTalkSeconds, A.stt.model)) ids.add(r.id);
+  if (aiConfigured()) for (const r of db.prepare(`SELECT a.call_id id FROM call_analysis a JOIN calls c ON c.id=a.call_id WHERE c.start_ms > ? AND a.status='done'
+      AND a.model <> ? AND a.model <> 'demo-simulator' ORDER BY a.call_id DESC LIMIT 400`).all(since, A.model)) ids.add(r.id);
+  if (!ids.size) return;
+  queueAnalysis({ ids: [...ids], force: true });
+  log('ai', `Upgrading ${ids.size} recent call(s) to ${A.stt.enabled ? A.stt.model : ''}${A.stt.enabled && aiConfigured() ? ' + ' : ''}${aiConfigured() ? A.model : ''} in the background`);
 }
 
 export async function startAiWorker() {
@@ -395,6 +444,7 @@ export async function startAiWorker() {
     }
   };
   db.exec(`UPDATE call_analysis SET status='queued' WHERE status='running'`); // resume after restart
+  upgradeRecentCalls();
   for (let i = 0; i < Math.max(1, A.concurrency); i++) lane();
 }
 

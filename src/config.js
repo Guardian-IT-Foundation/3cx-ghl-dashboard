@@ -100,6 +100,7 @@ export const config = {
       apiKey: env('STT_API_KEY', ''),
       model: env('STT_MODEL', 'whisper-1'),
       language: env('STT_LANGUAGE', 'en'),                // blank = auto-detect
+      prompt: env('STT_PROMPT', ''),                      // extra words Whisper should know (names, products); keep it short
     },
   },
 
