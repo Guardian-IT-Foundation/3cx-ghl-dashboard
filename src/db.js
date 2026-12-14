@@ -148,13 +148,14 @@ export function saveCall(c) {
         merged.answer_ms, merged.end_ms, merged.ring_sec, merged.talk_sec, merged.total_sec, merged.call_type, merged.outcome,
         merged.answered, now, existing.id);
     // A call first recovered from the call log (not pushed) becomes pushable once 3CX journals it.
-    if (c.source === 'journal' && existing.ghl_status === 'skipped' && existing.number_e164) {
+    if (c.source === 'journal' && existing.ghl_status === 'skipped' && existing.number_e164 && ghlSyncOn(existing.agent_ext)) {
       db.prepare(`UPDATE calls SET ghl_status='pending', ghl_error='', ghl_next_attempt_ms=0 WHERE id=?`).run(existing.id);
     }
     return { call: getCall(existing.id), inserted: false };
   }
 
-  const ghlStatus = c.ghl_status || (c.number_e164 ? 'pending' : 'skipped');
+  const dashOnly = !ghlSyncOn(c.agent_ext);
+  const ghlStatus = dashOnly ? 'skipped' : (c.ghl_status || (c.number_e164 ? 'pending' : 'skipped'));
   const r = db.prepare(`INSERT INTO calls(dedupe_key, source, threecx_call_id, agent_ext, direction, call_type, outcome, answered,
       number_e164, number_raw, contact_name, queue_ext, start_ms, answer_ms, end_ms, ring_sec, talk_sec, total_sec, local_date, local_hour,
       recording_url, transcription, summary, ghl_contact_id, ghl_status, ghl_error, created_ms, updated_ms, raw)
@@ -162,7 +163,7 @@ export function saveCall(c) {
     .run(c.dedupe_key, c.source, c.threecx_call_id || '', c.agent_ext, c.direction, c.call_type || '', c.outcome, c.answered ? 1 : 0,
       c.number_e164 || '', c.number_raw || '', c.contact_name || '', c.queue_ext || '', c.start_ms, c.answer_ms || 0, c.end_ms || 0,
       c.ring_sec || 0, c.talk_sec || 0, c.total_sec || 0, lp.date, lp.hour, c.recording_url || '', c.transcription || '', c.summary || '',
-      c.ghl_contact_id || '', ghlStatus, ghlStatus === 'skipped' ? (c.number_e164 ? 'Recovered from 3CX call log (not pushed to GHL)' : 'No external number') : '', now, now, c.raw || '');
+      c.ghl_contact_id || '', ghlStatus, ghlStatus === 'skipped' ? (dashOnly ? DASHBOARD_ONLY_MSG : c.number_e164 ? 'Recovered from 3CX call log (not pushed to GHL)' : 'No external number') : '', now, now, c.raw || '');
   return { call: getCall(Number(r.lastInsertRowid)), inserted: true };
 }
 
@@ -177,6 +178,9 @@ export function addColumn(table, col, def) {
 addColumn('calls', 'caller_id', "TEXT DEFAULT ''");      // outbound caller ID used (for number-health tracking)
 addColumn('calls', 'disposition', "TEXT DEFAULT ''");    // agent's one-tap outcome
 addColumn('agents', 'outbound_cid', "TEXT DEFAULT ''");
+addColumn('agents', 'ghl_sync', 'INTEGER DEFAULT 1');          // 0 = dashboard only: never send this agent's calls to GHL
+export const DASHBOARD_ONLY_MSG = 'Not sent: this agent is set to dashboard only (Settings → Agents)';
+export const ghlSyncOn = (ext) => (db.prepare('SELECT ghl_sync FROM agents WHERE ext=?').get(String(ext))?.ghl_sync ?? 1) !== 0;
 addColumn('calls', 'vm', 'INTEGER DEFAULT 0');                 // voicemail left (see voicemail.js)
 addColumn('calls', 'vm_source', "TEXT DEFAULT ''");
 // Covering indexes: dashboard aggregates read only these narrow indexes, never the wide rows (raw 3CX data, transcripts).

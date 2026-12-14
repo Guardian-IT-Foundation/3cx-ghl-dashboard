@@ -2,7 +2,7 @@
 // Every call is saved locally first, then pushed from an outbox with retries,
 // so a GHL outage or rate limit never loses a call.
 import { config } from './config.js';
-import { db, getCall, getAgent, listAgents, agentName } from './db.js';
+import { db, getCall, getAgent, listAgents, agentName, ghlSyncOn, DASHBOARD_ONLY_MSG } from './db.js';
 import { bus } from './bus.js';
 import { log, warn, sleep, prettyPhone, fmtDur } from './util.js';
 import { getAnalysis } from './ai.js';
@@ -165,6 +165,10 @@ let wake = null;
 export function kickSync() { if (wake) wake(); }
 
 async function processOne(c) {
+  if (!ghlSyncOn(c.agent_ext)) { // checked at send time too, so retries and late setting changes are covered
+    db.prepare(`UPDATE calls SET ghl_status='skipped', ghl_error=?, updated_ms=? WHERE id=?`).run(DASHBOARD_ONLY_MSG, Date.now(), c.id);
+    return;
+  }
   try {
     const r = await pushCall(c);
     if (r.skipped) {

@@ -280,10 +280,10 @@ async function viewSettings(main) {
         </tbody></table></div><div class="tiny">Placeholders: {firstName} {name} {company} {agentFirstName} {brand} {callbackTime}</div>`)}
       <div class="save-bar"><button class="btn primary" id="ssave">Save settings</button><span class="tiny" id="smsg"></span></div>
 
-      ${card('Agents: 3CX extension → GHL user', `<div class="tiny" style="margin-bottom:8px">Each call’s notes, tasks and opportunities are assigned to this GHL user. Leave on “Automatic” to match by email, then by name.</div>
+      ${card('Agents: 3CX extension → GHL user', `<div class="tiny" style="margin-bottom:8px">Each call’s notes, tasks and opportunities are assigned to this GHL user. “Automatic” matches by email, then by name. Choose “Don’t send to GHL” for people without a GHL login (support techs): their calls still count on the dashboard but never create or touch GHL contacts.</div>
         <div class="tablewrap"><table><thead><tr><th>Ext</th><th>Agent</th><th>GHL user</th><th>Outbound caller ID</th></tr></thead><tbody>
         ${agents.map(a => `<tr><td class="num">${esc(a.ext)}</td><td>${esc(a.name)}<div class="tiny">${esc(a.email || '')}</div></td>
-          <td>${a.mapped_by_env ? '<span class="tiny">Set in GHL_AGENT_USER_MAP</span>' : `<select data-agent="${esc(a.ext)}"><option value="">Automatic</option>${ghl.users.map(u => `<option value="${esc(u.id)}" ${u.id === a.ghl_user_id ? 'selected' : ''}>${esc(u.name)}${u.email ? ' · ' + esc(u.email) : ''}</option>`).join('')}</select>`}</td>
+          <td>${a.mapped_by_env ? '<span class="tiny">Set in GHL_AGENT_USER_MAP</span>' : `<select data-agent="${esc(a.ext)}"><option value="">Automatic</option><option value="__off" ${a.ghl_sync ? '' : 'selected'}>Don’t send to GHL (dashboard only)</option>${ghl.users.map(u => `<option value="${esc(u.id)}" ${u.id === a.ghl_user_id ? 'selected' : ''}>${esc(u.name)}${u.email ? ' · ' + esc(u.email) : ''}</option>`).join('')}</select>`}</td>
           <td><input data-cid="${esc(a.ext)}" value="${esc(st.callerIds[a.ext] || '')}" placeholder="${esc(a.outbound_cid ? fmt.phone(a.outbound_cid) + ' (from 3CX)' : 'From 3CX')}"></td></tr>`).join('') || '<tr><td colspan="4" class="tiny">No agents yet. They appear after the first 3CX roster sync.</td></tr>'}
         </tbody></table></div><div class="row-actions"><button class="btn small primary" id="asave">Save agents</button></div>`)}
 

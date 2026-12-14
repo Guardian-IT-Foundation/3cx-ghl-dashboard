@@ -1,7 +1,7 @@
 // AI follow-up drafts: after a connected call is analyzed, draft a personal SMS + email from the
 // transcript. The agent reviews/edits and sends with one tap (via GHL Conversations).
 import { config } from './config.js';
-import { db, getCall, getAgent, agentName } from './db.js';
+import { db, getCall, getAgent, agentName, ghlSyncOn } from './db.js';
 import { bus } from './bus.js';
 import { getSettings } from './settings.js';
 import { getAnalysis, aiConfigured, llmJson } from './ai.js';
@@ -60,7 +60,7 @@ export function actOnFollowup(user, id, { action, sms, email_subject, email_body
   if (!['sms', 'email', 'both'].includes(action)) throw Object.assign(new Error('Unknown action'), { status: 400 });
   db.prepare(`UPDATE followups SET sms=?, email_subject=?, email_body=?, status='sending', sent_channel=? WHERE id=?`)
     .run(String(sms ?? f.sms).slice(0, 600), String(email_subject ?? f.email_subject).slice(0, 200), String(email_body ?? f.email_body).slice(0, 4000), action, f.id);
-  if (ghlConfigured() && f.contact_id) enqueue('followup', { id: f.id });
+  if (ghlConfigured() && f.contact_id && ghlSyncOn(f.agent_ext)) enqueue('followup', { id: f.id });
   else db.prepare(`UPDATE followups SET status='sent', sent_ms=?, error=? WHERE id=?`).run(Date.now(), config.demoMode ? 'Demo: not actually sent' : 'GHL not configured', f.id);
   bus.emit('followup', { ext: user.ext });
   return { ok: true };

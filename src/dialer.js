@@ -1,7 +1,7 @@
 // Power-dial queue, compliance guard, one-tap dispositions and the pre-call brief.
 // Calls are placed through the agent's own 3CX extension (Call Control API makecall) — not the GHL dialer.
 import { config } from './config.js';
-import { db, getAgent, agentName, getCall } from './db.js';
+import { db, getAgent, agentName, getCall, ghlSyncOn } from './db.js';
 import { bus } from './bus.js';
 import { getSettings, fill, DISPOSITIONS } from './settings.js';
 import { setVoicemail } from './voicemail.js';
@@ -193,7 +193,7 @@ export function dispose(user, { itemId, number, contactId, disposition, note, ca
   if (item) db.prepare(`UPDATE dial_queue SET status='done', result=?, updated_ms=? WHERE id=?`).run(disposition, now, item.id);
   if (disposition === 'do_not_call' && number) addDnc(number, 'Agent marked Do not call', user.username);
   const id = Number(r.lastInsertRowid);
-  if (contactId && ghlConfigured()) enqueue('dispo', { id });
+  if (contactId && ghlConfigured() && ghlSyncOn(user.ext)) enqueue('dispo', { id });
   bus.emit('disposition', { id, ext: user.ext, agent: agentName(getAgent(user.ext)) || user.name, disposition });
   bus.emit('queue', { ext: user.ext });
   return { id };
@@ -209,7 +209,7 @@ bus.on('call', (e) => {
 
 // GHL side effects for a disposition (runs in the durable job queue).
 onJob('dispo', async ({ id }) => {
-  const d = db.prepare('SELECT * FROM dispositions WHERE id=?').get(id); if (!d?.contact_id) return;
+  const d = db.prepare('SELECT * FROM dispositions WHERE id=?').get(id); if (!d?.contact_id || !ghlSyncOn(d.agent_ext)) return;
   const S = getSettings(), cfg = S.dispositions[d.disposition] || {};
   const agent = getAgent(d.agent_ext); const userId = await ghlUserFor(agent);
   const c = await getContact(d.contact_id);

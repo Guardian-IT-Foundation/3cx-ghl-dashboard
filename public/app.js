@@ -753,7 +753,7 @@ async function openDrawer(id, quiet = false) {
       <dt>3CX type</dt><dd>${esc(c.call_type || '—')} <span class="tiny">via ${esc(c.source)}</span></dd>
       <dt>GoHighLevel</dt><dd>${syncPill(c.ghl_status)} ${c.contactUrl ? `<a href="${esc(c.contactUrl)}" target="_blank" rel="noopener">Open contact</a>` : ''} ${c.ghl_contact_created ? '<span class="tiny">(created by this call)</span>' : ''}
         ${c.ghl_error ? `<div class="tiny" style="color:var(--critical-text);margin-top:4px">${esc(c.ghl_error)}</div>` : ''}
-        ${['failed', 'skipped'].includes(c.ghl_status) && c.number_e164 ? '<div style="margin-top:6px"><button class="btn small" id="dretry">Send to GHL now</button></div>' : ''}</dd>
+        ${['failed', 'skipped'].includes(c.ghl_status) && c.number_e164 && c.agent?.ghl_sync !== 0 ? '<div style="margin-top:6px"><button class="btn small" id="dretry">Send to GHL now</button></div>' : ''}</dd>
     </dl>
     ${c.summary && c.analysis?.status !== 'done' ? `<div class="section-t">3CX summary</div><div class="box">${esc(c.summary)}</div>` : ''}
     ${aiSection(c)}
