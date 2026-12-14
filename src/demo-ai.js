@@ -61,6 +61,7 @@ export function fakeAnalysis(c) {
   return {
     summary: `${c.contact_name || 'The prospect'} discussed their current phone setup with the agent. ${nObj ? `They raised ${objections.map(o => OBJECTIONS.find(x => x[0] === o.category)[1].toLowerCase()).join(' and ')}. ` : ''}${OUTCOMES.find(o => o[0] === outcome)[1]}.`,
     call_type: 'conversation', outcome,
+    checklist: { introduced: r() < 0.85, discovery: r() < 0.6, asked_for_meeting: outcome === 'meeting_booked' || r() < 0.4, meeting_set: outcome === 'meeting_booked' },
     sentiment: { caller_start: Math.round(sent - lift * 0.5), caller_end: sent, agent: Math.round(40 + k * 30), overall: sent },
     interest: { start: iStart, end: iEnd, biggest_driver_up: lift > 0 ? 'Agent tied the after-hours auto-attendant to missed jobs' : 'none', biggest_driver_down: lift <= 0 ? 'Pitch started before learning about the prospect' : 'none' },
     trajectory, talk_ratio_agent_percent: Math.round(62 - k * 12 + (r() - 0.5) * 16),

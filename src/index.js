@@ -14,6 +14,7 @@ import { startDigestScheduler } from './insights.js';
 import { startThreeCx, applySnapshot } from './threecx.js';
 import { startRecordings } from './recordings.js';
 import { backfillVoicemail } from './voicemail.js';
+import { startBusinessSync } from './business.js';
 import { log, warn, localParts } from './util.js';
 
 for (const w of configWarnings()) warn('config', w);
@@ -33,6 +34,7 @@ startGhlWorker().catch(e => warn('ghl', 'worker crashed:', e.message));
 startThreeCx();
 startRecordings();
 backfillVoicemail();
+startBusinessSync();
 startAiWorker().catch(e => warn('ai', 'worker crashed:', e.message));
 startJobs().catch(e => warn('jobs', 'worker crashed:', e.message));
 startDigestScheduler();

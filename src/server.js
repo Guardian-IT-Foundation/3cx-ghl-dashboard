@@ -23,6 +23,7 @@ import { bus } from './bus.js';
 import { invalidate } from './cache.js';
 import { serveRecording } from './recordings.js';
 import { setVoicemail } from './voicemail.js';
+import { ownerMetrics } from './business.js';
 import { db, getCall, listAgents, DASHBOARD_ONLY_MSG } from './db.js';
 import { normalizePhone, log, warn } from './util.js';
 
@@ -239,6 +240,7 @@ export function createServer() {
         if ((m = /^\/api\/reports\/(\d+)$/.exec(p))) { const r = getReport(m[1]); return r ? send(req, res, 200, r) : send(req, res, 404, { error: 'not found' }); }
         if (p === '/api/library' && post) { pinCall(user, await body()); return send(req, res, 200, { ok: true }); }
         if (del && (m = /^\/api\/library\/(\d+)$/.exec(p))) { unpinCall(m[1]); return send(req, res, 200, { ok: true }); }
+        if (p === '/api/owner') return send(req, res, 200, ownerMetrics(range));
         if (p === '/api/ramp') return send(req, res, 200, ramp());
         if (p === '/api/number-health') return send(req, res, 200, numberHealth());
         if (p === '/api/compliance') return send(req, res, 200, { dnc: listDnc(), log: complianceLog(), settings: getSettings().compliance });
@@ -262,11 +264,13 @@ export function createServer() {
           return send(req, res, 200, { configured: true, pipelines, users: users.map(u => ({ id: u.id, name: u.name, email: u.email })) });
         }
         if (p === '/api/admin/status') return send(req, res, 200, { jobs: jobStats() });
-        if (p === '/api/admin/agents' && !post) return send(req, res, 200, listAgents().map(a => ({ ext: a.ext, name: a.name, email: a.email, ghl_user_id: a.ghl_user_id || '', ghl_sync: a.ghl_sync !== 0, outbound_cid: a.outbound_cid || '', mapped_by_env: Boolean(config.ghl.agentUserMap[a.ext]) })));
+        if (p === '/api/admin/agents' && !post) return send(req, res, 200, listAgents().map(a => ({ ext: a.ext, name: a.name, email: a.email, ghl_user_id: a.ghl_user_id || '', ghl_sync: a.ghl_sync !== 0, hourly_cost: a.hourly_cost || 0, outbound_cid: a.outbound_cid || '', mapped_by_env: Boolean(config.ghl.agentUserMap[a.ext]) })));
         if (post && (m = /^\/api\/admin\/agents\/([\w-]{1,20})$/.exec(p))) {
           const b = await body();
           const off = b.ghl_user_id === '__off';
-          db.prepare('UPDATE agents SET ghl_user_id=?, ghl_sync=? WHERE ext=?').run(off ? '' : String(b.ghl_user_id || '').slice(0, 60), off ? 0 : 1, m[1]);
+          if (b.ghl_user_id !== undefined) db.prepare('UPDATE agents SET ghl_user_id=?, ghl_sync=? WHERE ext=?').run(off ? '' : String(b.ghl_user_id || '').slice(0, 60), off ? 0 : 1, m[1]);
+          if (b.hourly_cost !== undefined) db.prepare('UPDATE agents SET hourly_cost=? WHERE ext=?').run(Math.max(0, Math.min(1000, Number(b.hourly_cost) || 0)), m[1]);
+          invalidate();
           // Dashboard-only: anything still waiting to go to GHL for this agent is cancelled.
           if (off) db.prepare(`UPDATE calls SET ghl_status='skipped', ghl_error=? WHERE agent_ext=? AND ghl_status IN ('pending','failed')`).run(DASHBOARD_ONLY_MSG, m[1]);
           return send(req, res, 200, { ok: true });

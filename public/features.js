@@ -22,6 +22,44 @@ const goalBar = (label, v, goal) => {
     <div class="goal-track"><i style="width:${p * 100}%" class="${p >= 1 ? 'done' : ''}"></i></div></div>`;
 };
 
+// ================================================================ Owner (money, pace, follow-through)
+const money = (v) => v == null ? '—' : '$' + Math.round(v).toLocaleString('en-US');
+const pctOr = (v) => v == null ? '—' : fmt.pct(v);
+const mins = (v) => v == null ? '—' : v < 1 ? '<1 min' : v < 90 ? `${Math.round(v)} min` : v < 1440 ? `${(v / 60).toFixed(1)} h` : `${(v / 1440).toFixed(1)} days`;
+async function viewOwner(main, r) {
+  const d = await api(`/api/owner?from=${r.from}&to=${r.to}`), t = d.totals;
+  const pace = t.meetingGoal ? t.meetings / t.meetingGoal : 0;
+  const hasGhlData = t.syncedOpps || t.syncedLeads;
+  const ghlNote = hasGhlData ? '' : !d.ghlConfigured ? 'Connect GHL to see pipeline, revenue, show rate and speed to lead.' : 'GHL data is syncing (first sync takes a few minutes).';
+  main.innerHTML = `
+    <h1>Owner view</h1><div class="sub">${esc(rangeText(r))} · sales reps only${ghlNote ? ` · <span class="warnt">${ghlNote}</span>` : ''}</div>
+    <div class="section-t" style="margin-top:14px">The daily five</div>
+    <div class="grid kpis">
+      ${kpi('Meetings booked', `${fmt.n(t.meetings)}<span class="of"> / ${fmt.n(t.meetingGoal)}</span>`, `<div class="goal-track" style="margin:6px 0 4px;width:100%;flex-basis:100%"><i style="width:${Math.min(100, pace * 100)}%" class="${pace >= 1 ? 'done' : ''}"></i></div><span>${fmt.pct(pace)} of goal</span>`, '/calls?outcome=conversation')}
+      ${kpi('Meeting rate', pctOr(t.meetingRate), '<span>of real conversations</span>')}
+      ${kpi('Asked for the meeting', pctOr(t.askedRate), `<span>${t.scoredCalls ? fmt.n(t.scoredCalls) + ' conversations scored' : 'appears as calls are analyzed'}</span>`)}
+      ${kpi('Connect rate', pctOr(t.connectRate), `<span>${fmt.n(t.dials)} dials</span>`)}
+      ${kpi('Pipeline created', money(t.pipeline), `<span>${fmt.n(t.opps)} opportunities</span>`)}
+    </div>
+    <div class="section-t">Money &amp; follow-through</div>
+    <div class="grid kpis">
+      ${kpi('Revenue won', money(t.won), `<span>${fmt.n(t.wonDeals)} deals</span>`)}
+      ${kpi('Show rate', pctOr(t.showRate), `<span>${fmt.n(t.showed)} showed · ${fmt.n(t.noShow)} no-show</span>`)}
+      ${kpi('Cost per meeting', t.costSet ? money(t.costPerMeeting) : '—', t.costSet ? '<span>rep pay × time on the phones</span>' : '<span>set hourly cost in Settings → Agents</span>')}
+      ${kpi('Speed to lead', mins(t.speedToLeadMin), `<span>${t.leads ? `${pctOr(t.within5)} called within 5 min` : 'no new GHL leads in range'}</span>`)}
+      ${kpi('Attempts per lead', t.attemptsPerLead == null ? '—' : t.attemptsPerLead.toFixed(1), `<span>${t.leadsNotCalled ? `${fmt.n(t.leadsNotCalled)} new leads never called` : 'until first conversation'}${t.gaveUpEarly ? ` · ${fmt.n(t.gaveUpEarly)} dropped after ≤2 tries` : ''}</span>`)}
+    </div>
+    <div class="card"><div class="hd"><h2>By rep</h2><span class="sub">Pipeline and revenue are credited to the rep who first spoke with the contact</span></div>
+    <div class="bd tablewrap"><table><thead><tr><th>Rep</th><th class="r">Meetings</th><th class="r">Meeting rate</th><th class="r">Asked %</th><th class="r">Connect %</th><th class="r">Pipeline</th><th class="r">Won</th><th class="r">Show rate</th><th class="r">Cost / mtg</th><th class="r">Speed to lead</th><th class="r">Attempts / lead</th></tr></thead>
+    <tbody>${d.agents.map(a => `<tr data-go="/agent/${esc(a.ext)}" tabindex="0" role="link" style="cursor:pointer">
+      <td><b>${esc(a.name)}</b></td><td class="r num">${fmt.n(a.meetings)}</td><td class="r num">${pctOr(a.meetingRate)}</td><td class="r num">${pctOr(a.askedRate)}</td>
+      <td class="r num">${pctOr(a.connectRate)}</td><td class="r num">${money(a.pipeline)}</td><td class="r num">${money(a.won)}</td><td class="r num">${pctOr(a.showRate)}</td>
+      <td class="r num">${a.hasCost ? money(a.costPerMeeting) : '—'}</td><td class="r num">${mins(a.speedToLeadMin)}</td><td class="r num">${a.attemptsPerLead == null ? '—' : a.attemptsPerLead.toFixed(1)}</td></tr>`).join('') || '<tr><td colspan="11" class="tiny">No sales activity in this range.</td></tr>'}</tbody></table></div></div>
+    <div class="tiny" style="margin-top:8px">Meeting rate and “asked for the meeting” come from AI review of each conversation (voicemails, gatekeepers and wrong numbers excluded). Show rate uses GHL appointment status (Showed / No-show). Speed to lead counts contacts added to GHL in this range.</div>`;
+  bindGo(main);
+}
+const rangeText = (r) => r.from === r.to ? r.from : `${r.from} → ${r.to}`;
+
 // ================================================================ My Day (agent home)
 async function viewMe(main, r, quiet) {
   if (!S.me.ext) { main.innerHTML = empty('Your login has no 3CX extension. Ask an admin to add it in Settings → Users.'); return; }
@@ -280,11 +318,12 @@ async function viewSettings(main) {
         </tbody></table></div><div class="tiny">Placeholders: {firstName} {name} {company} {agentFirstName} {brand} {callbackTime}</div>`)}
       <div class="save-bar"><button class="btn primary" id="ssave">Save settings</button><span class="tiny" id="smsg"></span></div>
 
-      ${card('Agents: 3CX extension → GHL user', `<div class="tiny" style="margin-bottom:8px">Each call’s notes, tasks and opportunities are assigned to this GHL user. “Automatic” matches by email, then by name. Choose “Don’t send to GHL” for people without a GHL login (support techs): their calls still count on the dashboard but never create or touch GHL contacts.</div>
-        <div class="tablewrap"><table><thead><tr><th>Ext</th><th>Agent</th><th>GHL user</th><th>Outbound caller ID</th></tr></thead><tbody>
+      ${card('Agents: 3CX extension → GHL user', `<div class="tiny" style="margin-bottom:8px">Each call’s notes, tasks and opportunities are assigned to this GHL user. “Automatic” matches by email, then by name. Choose “Don’t send to GHL” for people without a GHL login (support techs): their calls still count on the dashboard but never create or touch GHL contacts, and they’re left out of the Owner page. Hourly cost (pay + overhead) powers “cost per meeting”.</div>
+        <div class="tablewrap"><table><thead><tr><th>Ext</th><th>Agent</th><th>GHL user</th><th>Outbound caller ID</th><th>Hourly cost ($)</th></tr></thead><tbody>
         ${agents.map(a => `<tr><td class="num">${esc(a.ext)}</td><td>${esc(a.name)}<div class="tiny">${esc(a.email || '')}</div></td>
           <td>${a.mapped_by_env ? '<span class="tiny">Set in GHL_AGENT_USER_MAP</span>' : `<select data-agent="${esc(a.ext)}"><option value="">Automatic</option><option value="__off" ${a.ghl_sync ? '' : 'selected'}>Don’t send to GHL (dashboard only)</option>${ghl.users.map(u => `<option value="${esc(u.id)}" ${u.id === a.ghl_user_id ? 'selected' : ''}>${esc(u.name)}${u.email ? ' · ' + esc(u.email) : ''}</option>`).join('')}</select>`}</td>
-          <td><input data-cid="${esc(a.ext)}" value="${esc(st.callerIds[a.ext] || '')}" placeholder="${esc(a.outbound_cid ? fmt.phone(a.outbound_cid) + ' (from 3CX)' : 'From 3CX')}"></td></tr>`).join('') || '<tr><td colspan="4" class="tiny">No agents yet. They appear after the first 3CX roster sync.</td></tr>'}
+          <td><input data-cid="${esc(a.ext)}" value="${esc(st.callerIds[a.ext] || '')}" placeholder="${esc(a.outbound_cid ? fmt.phone(a.outbound_cid) + ' (from 3CX)' : 'From 3CX')}"></td>
+          <td><input data-cost="${esc(a.ext)}" type="number" min="0" step="0.5" value="${a.hourly_cost || ''}" placeholder="e.g. 22" style="width:90px" aria-label="Hourly cost"></td></tr>`).join('') || '<tr><td colspan="5" class="tiny">No agents yet. They appear after the first 3CX roster sync.</td></tr>'}
         </tbody></table></div><div class="row-actions"><button class="btn small primary" id="asave">Save agents</button></div>`)}
 
       ${card('Users & logins', `<div class="tablewrap"><table><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Ext</th><th>Start date</th><th>Active</th><th></th></tr></thead><tbody>
@@ -323,7 +362,10 @@ async function viewSettings(main) {
 
   // ---- agents
   $('#asave').onclick = (e) => busy(e.target, async () => {
-    for (const sel of main.querySelectorAll('[data-agent]')) await post(`/api/admin/agents/${encodeURIComponent(sel.dataset.agent)}`, { ghl_user_id: sel.value });
+    for (const a of agents) {
+      const sel = main.querySelector(`[data-agent="${CSS.escape(a.ext)}"]`), cost = main.querySelector(`[data-cost="${CSS.escape(a.ext)}"]`);
+      await post(`/api/admin/agents/${encodeURIComponent(a.ext)}`, { ...(sel ? { ghl_user_id: sel.value } : {}), hourly_cost: cost ? cost.value : 0 });
+    }
     const callerIds = {}; main.querySelectorAll('[data-cid]').forEach(i => { if (i.value.trim()) callerIds[i.dataset.cid] = i.value.trim(); });
     await post('/api/admin/settings', { ...st, callerIds });
     toast('Agents saved', 'good');
@@ -363,7 +405,7 @@ async function viewTv(main) {
   clearInterval(viewTv._r); viewTv._r = setInterval(() => { if (location.hash.startsWith('#/tv')) scheduleRefresh(0); else clearInterval(viewTv._r); }, 60000);
 }
 
-export const VIEWS = { me: viewMe, dial: viewDial, library: viewLibrary, ramp: viewRamp, numbers: viewNumbers, compliance: viewCompliance, settings: viewSettings, tv: viewTv };
+export const VIEWS = { owner: viewOwner, me: viewMe, dial: viewDial, library: viewLibrary, ramp: viewRamp, numbers: viewNumbers, compliance: viewCompliance, settings: viewSettings, tv: viewTv };
 
 // ---- live hooks called by app.js
 export function onDisposition(e) {

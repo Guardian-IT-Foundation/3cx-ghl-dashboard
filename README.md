@@ -174,3 +174,11 @@ Outbound calls where the agent left a voicemail show as **Voicemail** instead of
 4. **Transcript:** a voicemail greeting ("leave a message", "after the tone"…) followed by the agent speaking a message.
 
 Reaching a voicemail box without leaving a message stays **Connected**. Automatic tagging needs a transcript (recordings + transcription, or 3CX's own transcription).
+
+## Owner view
+
+`#/owner` (managers and admins): meetings vs goal, meeting rate on real conversations, "asked for the meeting" %, connect rate, pipeline created, revenue won, show rate, cost per meeting, speed to lead, and attempts per lead, overall and per rep. Support techs set to "dashboard only" are left out.
+
+- **AI checklist:** every analyzed conversation is scored yes/no on introduced, asked about needs, asked for the meeting, meeting set.
+- **From GHL** (synced every 5–30 minutes): opportunities (pipeline/revenue, credited to the rep who first spoke with the contact), calendar appointments (Showed / No-show), new contacts (speed to lead). Your GHL Private Integration needs read access to Opportunities, Calendars/Events, Contacts and Users.
+- **Cost per meeting:** set each rep's hourly cost in Settings → Agents.

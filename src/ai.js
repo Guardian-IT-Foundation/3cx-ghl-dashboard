@@ -4,7 +4,7 @@
 // GPU box keeps transcripts in-house). In DEMO_MODE without a key, a built-in simulator
 // produces realistic sample output so the screens can be previewed.
 import { config } from './config.js';
-import { db, getCall, listAgents, getAgent } from './db.js';
+import { db, getCall, listAgents, getAgent, addColumn } from './db.js';
 import { bus } from './bus.js';
 import { cached } from './cache.js';
 import { hasRecording } from './recordings.js';
@@ -56,6 +56,9 @@ CREATE TABLE IF NOT EXISTS ai_reports (
 `);
 
 // ---------------------------------------------------------------- JSON schemas (structured outputs)
+addColumn('call_analysis', 'asked_meeting', 'INTEGER');   // checklist: agent asked for the meeting (null = not scored)
+addColumn('call_analysis', 'meeting_set', 'INTEGER');     // checklist: meeting actually set
+
 const str = (description) => ({ type: 'string', description });
 const int = (description) => ({ type: 'integer', description });
 const bool = (description) => ({ type: 'boolean', description });
@@ -107,6 +110,12 @@ const ANALYSIS_SCHEMA = obj({
     quote,
     why: str('Why it mattered'),
   }), '2 to 5 turning points'),
+  checklist: obj({
+    introduced: bool('Agent clearly introduced themselves and the company'),
+    discovery: bool('Agent asked at least one question about the prospect\'s needs or current setup'),
+    asked_for_meeting: bool('Agent explicitly asked for a meeting, demo or appointment'),
+    meeting_set: bool('A meeting, demo or appointment was actually scheduled on this call'),
+  }, 'Yes/no call checklist (only true when it clearly happened)'),
   next_step: obj({ agreed: bool('Was a concrete next step agreed (date/time, meeting, trial)?'), detail: str('The next step, or what should have been proposed') }),
   strengths: arr(str('Something the agent did well, specific to this call'), '1 to 3 items'),
   coaching: arr(obj({
@@ -270,6 +279,8 @@ export function saveAnalysis(c, a, model) {
       clamp(a.sentiment?.caller_end, -100, 100), clamp(a.interest?.start, 0, 100), clamp(a.interest?.end, 0, 100), String(a.outcome || '').toLowerCase(),
       String(a.call_type || '').toLowerCase(), a.next_step?.agreed ? 1 : 0, clamp(a.talk_ratio_agent_percent, 0, 100), a.questions?.open ?? 0,
       a.questions?.closed ?? 0, handledVals.length, handledVals.length ? handledVals.reduce((s, v) => s + v, 0) / handledVals.length : null, JSON.stringify(a));
+  const ck = a.checklist;
+  if (ck) db.prepare('UPDATE call_analysis SET asked_meeting=?, meeting_set=? WHERE call_id=?').run(ck.asked_for_meeting ? 1 : 0, ck.meeting_set || a.outcome === 'meeting_booked' ? 1 : 0, c.id);
 }
 const clamp = (v, lo, hi) => (v == null || !Number.isFinite(+v)) ? null : Math.max(lo, Math.min(hi, Math.round(+v)));
 
@@ -404,7 +415,7 @@ function upgradeRecentCalls() {
   if (A.stt.enabled) for (const r of db.prepare(`SELECT id FROM calls WHERE start_ms > ? AND talk_sec >= ? AND (recording_id <> '' OR recording_file <> '' OR recording_url <> '')
       AND transcript_model <> ? ORDER BY id DESC LIMIT 400`).all(since, A.minTalkSeconds, A.stt.model)) ids.add(r.id);
   if (aiConfigured()) for (const r of db.prepare(`SELECT a.call_id id FROM call_analysis a JOIN calls c ON c.id=a.call_id WHERE c.start_ms > ? AND a.status='done'
-      AND a.model <> ? AND a.model <> 'demo-simulator' ORDER BY a.call_id DESC LIMIT 400`).all(since, A.model)) ids.add(r.id);
+      AND (a.model <> ? OR a.asked_meeting IS NULL) AND a.model <> 'demo-simulator' ORDER BY a.call_id DESC LIMIT 400`).all(since, A.model)) ids.add(r.id);
   if (!ids.size) return;
   queueAnalysis({ ids: [...ids], force: true });
   log('ai', `Upgrading ${ids.size} recent call(s) to ${A.stt.enabled ? A.stt.model : ''}${A.stt.enabled && aiConfigured() ? ' + ' : ''}${aiConfigured() ? A.model : ''} in the background`);

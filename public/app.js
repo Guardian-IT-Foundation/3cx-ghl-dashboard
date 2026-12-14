@@ -172,7 +172,7 @@ function shell() {
   const role = S.me?.role;
   const links = role === 'agent'
     ? [['/me', 'My Day'], ['/dial', 'Dialer'], ['/library', 'Best calls'], [`/agent/${S.me.ext}`, 'My calls']]
-    : [['/', 'Team'], ['/calls', 'All calls'], ['/coaching', 'Coaching'], ['/library', 'Best calls'], ['/ramp', 'New hires'], ['/numbers', 'Caller IDs'], ['/compliance', 'Compliance'],
+    : [['/', 'Team'], ['/owner', 'Owner'], ['/calls', 'All calls'], ['/coaching', 'Coaching'], ['/library', 'Best calls'], ['/ramp', 'New hires'], ['/numbers', 'Caller IDs'], ['/compliance', 'Compliance'],
        ...(S.me?.ext ? [['/dial', 'Dialer']] : []), ...(role === 'admin' ? [['/settings', 'Settings']] : [])];
   const active = (path) => path === '/' ? (r.path === '/' || r.path === '') : r.path.startsWith(path) || (path === '/coaching' && r.path.startsWith('/report'));
   const noRange = ['/me', '/dial', '/library', '/ramp', '/numbers', '/compliance', '/settings'].some(x => r.path.startsWith(x)) || r.path.startsWith('/report');
@@ -675,6 +675,8 @@ function aiSection(c) {
       <div><div class="tiny">Outcome</div><b>${esc(OUT_LABEL[d.outcome] || d.outcome)}</b><div class="tiny">${d.next_step.agreed ? 'Next step booked' : 'No next step'}</div></div>
       <div><div class="tiny">Talk share</div><b class="num">${d.talk_ratio_agent_percent}%</b><div class="tiny">${d.questions.open} open questions</div></div>
     </div>
+    ${d.checklist ? `<div class="checklist">${[['introduced', 'Introduced'], ['discovery', 'Asked about needs'], ['asked_for_meeting', 'Asked for the meeting'], ['meeting_set', 'Meeting set']]
+      .map(([k, l]) => `<span class="ck ${d.checklist[k] ? 'yes' : 'no'}">${d.checklist[k] ? '✓' : '✗'} ${l}</span>`).join('')}</div>` : ''}
     <div class="box" style="margin:8px 0">${esc(d.summary)}</div>
     <div class="tiny" style="margin-top:10px">Caller interest through the call</div><div id="traj"></div>
     ${d.interest.biggest_driver_up && d.interest.biggest_driver_up !== 'none' ? `<div class="tiny">▲ ${esc(d.interest.biggest_driver_up)}</div>` : ''}

@@ -323,3 +323,10 @@ main.tv { padding: 28px 36px; min-height: 100vh; }
 .grid > * { min-width: 0; }
 .lib-moment { border-left: 3px solid var(--series-3); padding: 2px 0 2px 10px; font-size: 13px; line-height: 1.45; }
 .lib-card .linkbtn { align-self: flex-start; }
+
+/* owner + call checklist */
+.kpi .value .of { font-size: 15px; color: var(--text-tertiary); font-weight: 500; }
+.checklist { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+.ck { font-size: 12px; padding: 2px 9px; border-radius: 999px; font-weight: 600; }
+.ck.yes { color: var(--good-text); background: color-mix(in srgb, var(--good) 12%, transparent); }
+.ck.no { color: var(--text-tertiary); background: var(--surface-2); }
